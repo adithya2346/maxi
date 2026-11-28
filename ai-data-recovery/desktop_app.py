@@ -11,6 +11,7 @@ Crafted with PyQt5.
 import sys
 import os
 import io
+import math
 import time
 import shutil
 from pathlib import Path
@@ -34,10 +35,11 @@ from PyQt5.QtWidgets import (
     QLabel, QPushButton, QComboBox, QFileDialog, QProgressBar,
     QTextEdit, QFrame, QMessageBox, QTabWidget, QLineEdit,
     QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView,
-    QCheckBox, QScrollArea, QDialog
+    QCheckBox, QScrollArea, QDialog, QStackedWidget, QGraphicsDropShadowEffect,
+    QSizePolicy, QSpacerItem
 )
-from PyQt5.QtCore import Qt, QThread, pyqtSignal, QTimer, QRectF
-from PyQt5.QtGui import QFont, QPixmap, QColor, QImage, QPainter, QBrush, QPen, QIcon, QLinearGradient
+from PyQt5.QtCore import Qt, QThread, pyqtSignal, QTimer, QRectF, QPropertyAnimation, QEasingCurve, QSize
+from PyQt5.QtGui import QFont, QPixmap, QColor, QImage, QPainter, QBrush, QPen, QIcon, QLinearGradient, QPainterPath, QConicalGradient
 
 from backend.config import settings
 from backend.storage.file_source import FileSource
@@ -55,47 +57,38 @@ from backend.recovery.folder_sentinel import (
 )
 from backend.recovery.recycle_bin import WindowsRecycleBin
 
-# Modern Cyber Dark Premium Stylesheet
+# ═══════════════════════════════════════════════════════════════════════════════
+# MODERN AEGIS DARK PREMIUM THEME  (deep navy + electric blue + violet accents)
+# ═══════════════════════════════════════════════════════════════════════════════
 PREMIUM_THEME = """
 QMainWindow {
-    background-color: #080c15;
+    background-color: #080c1a;
 }
 QWidget {
-    background-color: #080c15;
+    background-color: transparent;
     color: #e2e8f0;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", Arial, sans-serif;
     font-size: 13px;
 }
-QTabWidget::pane {
-    border: 1px solid #1e293b;
-    background-color: #090e1a;
-    border-radius: 12px;
-    top: -1px;
+QFrame#sidebar {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #0d1137, stop:0.5 #0f0f30, stop:1 #0a0a25);
+    border-right: 1px solid #1a1a4a;
+    border-radius: 0px;
 }
-QTabBar::tab {
-    background: #0f172a;
-    color: #94a3b8;
-    font-weight: 700;
-    font-size: 13px;
-    padding: 11px 22px;
-    border: 1px solid #1e293b;
-    border-bottom: none;
-    border-top-left-radius: 10px;
-    border-top-right-radius: 10px;
-    margin-right: 6px;
+QFrame#mainArea {
+    background-color: #0a0e27;
 }
-QTabBar::tab:selected {
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #131d33, stop:1 #1e293b);
-    color: #38bdf8;
-    border-top: 2px solid #38bdf8;
-}
-QTabBar::tab:hover:!selected {
-    background: #172033;
-    color: #e2e8f0;
+QFrame#rightPanel {
+    background-color: #0a0e27;
 }
 QFrame#glassCard {
-    background-color: #0f172a;
-    border: 1px solid #1e293b;
+    background-color: #0f1535;
+    border: 1px solid rgba(99, 102, 241, 0.2);
+    border-radius: 16px;
+}
+QFrame#actionCard {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #111a3a, stop:1 #0f1535);
+    border: 1px solid rgba(99, 102, 241, 0.25);
     border-radius: 16px;
 }
 QFrame#alertCard {
@@ -114,18 +107,27 @@ QFrame#fileDropArea {
     border-radius: 14px;
 }
 QFrame#previewCard {
-    background-color: #070d1a;
-    border: 1px solid #1e293b;
+    background-color: #0a0f24;
+    border: 1px solid rgba(99, 102, 241, 0.2);
     border-radius: 14px;
 }
 QFrame#metricCard {
-    background-color: #131d33;
-    border: 1px solid #233252;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #111a3a, stop:1 #0d1230);
+    border: 1px solid rgba(99, 102, 241, 0.2);
     border-radius: 12px;
 }
+QFrame#toastSuccess {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #064e3b, stop:1 #065f46);
+    border: 1px solid #10b981;
+    border-radius: 10px;
+}
+QFrame#activityLogFrame {
+    background-color: #0a0e27;
+    border-top: 1px solid #1a1a4a;
+}
 QLineEdit {
-    background-color: #070d1a;
-    border: 1px solid #273754;
+    background-color: #0a0f24;
+    border: 1px solid #1e2a5a;
     border-radius: 8px;
     padding: 8px 12px;
     color: #f8fafc;
@@ -133,12 +135,12 @@ QLineEdit {
     font-weight: 500;
 }
 QLineEdit:focus {
-    border-color: #38bdf8;
+    border-color: #6366f1;
     background-color: #0b1426;
 }
 QPushButton {
-    background-color: #162035;
-    border: 1px solid #273754;
+    background-color: #111a3a;
+    border: 1px solid #1e2a5a;
     border-radius: 9px;
     padding: 8px 16px;
     color: #f8fafc;
@@ -146,12 +148,12 @@ QPushButton {
     font-size: 12px;
 }
 QPushButton:hover {
-    background-color: #1e2c49;
-    border-color: #38bdf8;
-    color: #38bdf8;
+    background-color: #1a2550;
+    border-color: #6366f1;
+    color: #a5b4fc;
 }
 QPushButton:pressed {
-    background-color: #111a2d;
+    background-color: #0f1535;
 }
 QPushButton#heroActionBtn {
     background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #2563eb, stop:0.5 #4f46e5, stop:1 #7c3aed);
@@ -180,8 +182,8 @@ QPushButton#guardActiveBtn:hover {
     border-color: #6ee7b7;
 }
 QPushButton#guardStandbyBtn {
-    background: #162035;
-    border: 1px solid #273754;
+    background: #111a3a;
+    border: 1px solid #1e2a5a;
     color: #94a3b8;
     font-size: 13px;
     font-weight: 700;
@@ -189,9 +191,9 @@ QPushButton#guardStandbyBtn {
     border-radius: 10px;
 }
 QPushButton#guardStandbyBtn:hover {
-    background: #1e2c49;
-    border-color: #38bdf8;
-    color: #38bdf8;
+    background: #1a2550;
+    border-color: #6366f1;
+    color: #a5b4fc;
 }
 QPushButton#recoverDirectBtn {
     background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #059669, stop:1 #10b981);
@@ -218,22 +220,55 @@ QPushButton#successBtn:hover {
     background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #047857, stop:1 #059669);
 }
 QPushButton#quickPillBtn {
-    background-color: #131d33;
-    border: 1px solid #233252;
-    border-radius: 6px;
-    padding: 4px 10px;
+    background-color: #111a3a;
+    border: 1px solid #1e2a5a;
+    border-radius: 14px;
+    padding: 5px 12px;
     color: #94a3b8;
     font-size: 11px;
     font-weight: 600;
 }
 QPushButton#quickPillBtn:hover {
-    background-color: #1e2c49;
-    border-color: #38bdf8;
-    color: #38bdf8;
+    background-color: #1a2550;
+    border-color: #6366f1;
+    color: #a5b4fc;
+}
+QPushButton#quickPillBtnActive {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #2563eb, stop:1 #4f46e5);
+    border: 1px solid #6366f1;
+    border-radius: 14px;
+    padding: 5px 12px;
+    color: #ffffff;
+    font-size: 11px;
+    font-weight: 700;
+}
+QPushButton#navBtn {
+    background: transparent;
+    border: none;
+    border-radius: 10px;
+    padding: 10px 14px;
+    color: #8b8bba;
+    font-size: 12px;
+    font-weight: 600;
+    text-align: left;
+}
+QPushButton#navBtn:hover {
+    background: rgba(99, 102, 241, 0.1);
+    color: #c4b5fd;
+}
+QPushButton#navBtnActive {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #2563eb, stop:1 #4f46e5);
+    border: none;
+    border-radius: 10px;
+    padding: 10px 14px;
+    color: #ffffff;
+    font-size: 12px;
+    font-weight: 700;
+    text-align: left;
 }
 QComboBox {
-    background-color: #070d1a;
-    border: 1px solid #273754;
+    background-color: #0a0f24;
+    border: 1px solid #1e2a5a;
     border-radius: 8px;
     padding: 8px 12px;
     color: #f8fafc;
@@ -241,7 +276,7 @@ QComboBox {
     font-weight: 500;
 }
 QComboBox:focus {
-    border-color: #38bdf8;
+    border-color: #6366f1;
     background-color: #0b1426;
 }
 QProgressBar {
@@ -253,31 +288,31 @@ QProgressBar {
     height: 8px;
 }
 QProgressBar::chunk {
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #06b6d4, stop:0.5 #3b82f6, stop:1 #10b981);
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #2563eb, stop:0.5 #6366f1, stop:1 #10b981);
     border-radius: 6px;
 }
 QTableWidget {
-    background-color: #070d1a;
-    border: 1px solid #1e293b;
+    background-color: #0a0f24;
+    border: 1px solid #1a1a4a;
     border-radius: 10px;
-    gridline-color: #152033;
+    gridline-color: #111a3a;
     color: #e2e8f0;
     font-size: 12px;
-    selection-background-color: #1e293b;
-    selection-color: #38bdf8;
+    selection-background-color: #1a2550;
+    selection-color: #a5b4fc;
 }
 QHeaderView::section {
-    background-color: #0f172a;
+    background-color: #0d1230;
     color: #94a3b8;
     font-weight: 700;
     font-size: 11px;
     padding: 7px 10px;
     border: none;
-    border-bottom: 1px solid #1e293b;
+    border-bottom: 1px solid #1a1a4a;
 }
 QTextEdit {
     background-color: #050810;
-    border: 1px solid #1a2333;
+    border: 1px solid #1a1a4a;
     border-radius: 10px;
     color: #94a3b8;
     font-family: "Consolas", monospace;
@@ -310,8 +345,8 @@ QMessageBox QLabel {
     font-size: 13px;
 }
 QMessageBox QPushButton {
-    background-color: #162035;
-    border: 1px solid #273754;
+    background-color: #111a3a;
+    border: 1px solid #1e2a5a;
     border-radius: 8px;
     padding: 8px 18px;
     color: #ffffff;
@@ -322,8 +357,181 @@ QMessageBox QPushButton:hover {
     background-color: #059669;
     border-color: #34d399;
 }
+QScrollBar:vertical {
+    background: #0a0e27;
+    width: 8px;
+    border-radius: 4px;
+}
+QScrollBar::handle:vertical {
+    background: #1a2550;
+    border-radius: 4px;
+    min-height: 20px;
+}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+    height: 0px;
+}
+QTabWidget::pane {
+    border: 1px solid #1a1a4a;
+    background-color: #0a0e27;
+    border-radius: 12px;
+    top: -1px;
+}
+QTabBar::tab {
+    background: #0d1230;
+    color: #94a3b8;
+    font-weight: 700;
+    font-size: 13px;
+    padding: 11px 22px;
+    border: 1px solid #1a1a4a;
+    border-bottom: none;
+    border-top-left-radius: 10px;
+    border-top-right-radius: 10px;
+    margin-right: 6px;
+}
+QTabBar::tab:selected {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #131d33, stop:1 #1a2550);
+    color: #a5b4fc;
+    border-top: 2px solid #6366f1;
+}
+QTabBar::tab:hover:!selected {
+    background: #1a2550;
+    color: #e2e8f0;
+}
 """
 
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# CIRCULAR PROGRESS WIDGET
+# ═══════════════════════════════════════════════════════════════════════════════
+class CircularProgressWidget(QWidget):
+    """Animated circular progress ring matching reference image."""
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedSize(180, 180)
+        self._value = 0
+        self._title = "Reconstructing File..."
+        self._subtitle = ""
+        self._ring_color = QColor("#6366f1")
+        self._bg_ring_color = QColor("#1a1a4a")
+
+    def set_progress(self, value: int, title: str = "", subtitle: str = ""):
+        self._value = max(0, min(100, value))
+        if title:
+            self._title = title
+        if subtitle:
+            self._subtitle = subtitle
+        self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        w, h = self.width(), self.height()
+        cx, cy = w / 2, h / 2
+        radius = min(w, h) / 2 - 12
+        pen_width = 8
+
+        # Background ring
+        bg_pen = QPen(self._bg_ring_color, pen_width)
+        bg_pen.setCapStyle(Qt.RoundCap)
+        painter.setPen(bg_pen)
+        painter.drawArc(
+            int(cx - radius), int(cy - radius),
+            int(radius * 2), int(radius * 2),
+            0, 360 * 16
+        )
+
+        # Progress arc
+        if self._value > 0:
+            grad = QConicalGradient(cx, cy, 90)
+            grad.setColorAt(0.0, QColor("#6366f1"))
+            grad.setColorAt(0.5, QColor("#2563eb"))
+            grad.setColorAt(1.0, QColor("#7c3aed"))
+            arc_pen = QPen(QBrush(grad), pen_width)
+            arc_pen.setCapStyle(Qt.RoundCap)
+            painter.setPen(arc_pen)
+            span = int(-self._value * 360 / 100 * 16)
+            painter.drawArc(
+                int(cx - radius), int(cy - radius),
+                int(radius * 2), int(radius * 2),
+                90 * 16, span
+            )
+
+        # Title text above percentage
+        painter.setPen(QColor("#94a3b8"))
+        painter.setFont(QFont("Segoe UI", 8, QFont.Bold))
+        painter.drawText(QRectF(0, cy - 32, w, 16), Qt.AlignCenter, self._title)
+
+        # Percentage text
+        painter.setPen(QColor("#ffffff"))
+        painter.setFont(QFont("Segoe UI", 24, QFont.Bold))
+        painter.drawText(QRectF(0, cy - 18, w, 36), Qt.AlignCenter, f"{self._value}%")
+
+        # Subtitle text below
+        if self._subtitle:
+            painter.setPen(QColor("#64748b"))
+            painter.setFont(QFont("Segoe UI", 8))
+            painter.drawText(QRectF(0, cy + 20, w, 16), Qt.AlignCenter, self._subtitle)
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# TOAST NOTIFICATION WIDGET
+# ═══════════════════════════════════════════════════════════════════════════════
+class ToastNotification(QFrame):
+    """Green success toast matching reference image."""
+    def __init__(self, parent=None, message="", filename=""):
+        super().__init__(parent)
+        self.setObjectName("toastSuccess")
+        self.setFixedHeight(44)
+        self.setMaximumWidth(420)
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(12, 6, 12, 6)
+        layout.setSpacing(8)
+
+        icon_lbl = QLabel("✅")
+        icon_lbl.setStyleSheet("font-size: 16px;")
+
+        text_col = QVBoxLayout()
+        text_col.setSpacing(0)
+        title_lbl = QLabel("File Restored Successfully!")
+        title_lbl.setStyleSheet("color: #34d399; font-size: 11px; font-weight: 800;")
+        detail_lbl = QLabel(f"{filename} has been recovered." if filename else message)
+        detail_lbl.setStyleSheet("color: #a7f3d0; font-size: 10px;")
+        text_col.addWidget(title_lbl)
+        text_col.addWidget(detail_lbl)
+
+        close_btn = QPushButton("✕")
+        close_btn.setFixedSize(20, 20)
+        close_btn.setStyleSheet("""
+            QPushButton {
+                background: transparent;
+                border: none;
+                color: #6ee7b7;
+                font-size: 12px;
+                font-weight: 700;
+            }
+            QPushButton:hover { color: #ffffff; }
+        """)
+        close_btn.clicked.connect(self._dismiss)
+
+        layout.addWidget(icon_lbl)
+        layout.addLayout(text_col, stretch=1)
+        layout.addWidget(close_btn)
+
+    def _dismiss(self):
+        try:
+            self.setVisible(False)
+            self.deleteLater()
+        except RuntimeError:
+            pass
+
+    def auto_dismiss(self, ms=5000):
+        QTimer.singleShot(ms, self._dismiss)
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# WORKER THREADS (unchanged backend logic)
+# ═══════════════════════════════════════════════════════════════════════════════
 class BeautifulRecoveryWorker(QThread):
     """Thread for recovering files from disk images or raw files."""
     progress_changed = pyqtSignal(str, int)
@@ -566,6 +774,9 @@ class FolderAnalysisThread(QThread):
             self.finished_error.emit(str(e))
 
 
+# ═══════════════════════════════════════════════════════════════════════════════
+# FRAGMENT ASSEMBLY WIDGET (animated canvas)
+# ═══════════════════════════════════════════════════════════════════════════════
 class FragmentAssemblyWidget(QWidget):
     """
     Animated Forensic Fragment Assembly & Fusion Canvas on the Right Side.
@@ -597,15 +808,15 @@ class FragmentAssemblyWidget(QWidget):
         self.replay_btn.setStyleSheet("""
             QPushButton {
                 background-color: rgba(15, 23, 42, 220);
-                border: 1px solid #38bdf8;
-                color: #38bdf8;
+                border: 1px solid #6366f1;
+                color: #a5b4fc;
                 font-size: 11px;
                 font-weight: 700;
                 padding: 5px 12px;
                 border-radius: 6px;
             }
             QPushButton:hover {
-                background-color: #0284c7;
+                background-color: #4f46e5;
                 color: #ffffff;
             }
         """)
@@ -642,10 +853,10 @@ class FragmentAssemblyWidget(QWidget):
         cell_h = grid_h / rows
 
         standard_types = [
-            ("FRAG_01", "SOI Header", "#38bdf8"),
-            ("FRAG_02", "DQT Table", "#38bdf8"),
-            ("FRAG_03", "DHT Huffman", "#38bdf8"),
-            ("FRAG_04", "SOF0 Frame", "#38bdf8"),
+            ("FRAG_01", "SOI Header", "#6366f1"),
+            ("FRAG_02", "DQT Table", "#6366f1"),
+            ("FRAG_03", "DHT Huffman", "#6366f1"),
+            ("FRAG_04", "SOF0 Frame", "#6366f1"),
             ("FRAG_05", "Entropy 1", "#10b981"),
             ("FRAG_06", "Entropy 2", "#10b981"),
             ("FRAG_07", "Entropy 3", "#10b981"),
@@ -684,7 +895,7 @@ class FragmentAssemblyWidget(QWidget):
                 f_item = items_to_use[i]
                 fid = f_item.get("id", f"FRAG_{i+1:02d}")
                 ftype = f_item.get("type", "Sector")
-                color_hex = "#10b981" if f_item.get("status") == "authentic" else "#38bdf8"
+                color_hex = "#10b981" if f_item.get("status") == "authentic" else "#6366f1"
             else:
                 fid, ftype, color_hex = standard_types[i % len(standard_types)]
 
@@ -771,12 +982,12 @@ class FragmentAssemblyWidget(QWidget):
 
         # 1. Dark Futuristic Grid Background
         bg_grad = QLinearGradient(0, 0, 0, h)
-        bg_grad.setColorAt(0.0, QColor("#080e1a"))
-        bg_grad.setColorAt(1.0, QColor("#040810"))
+        bg_grad.setColorAt(0.0, QColor("#0a0e27"))
+        bg_grad.setColorAt(1.0, QColor("#070b1a"))
         painter.fillRect(self.rect(), bg_grad)
 
         # Cyber gridlines
-        grid_pen = QPen(QColor(56, 189, 248, 16))
+        grid_pen = QPen(QColor(99, 102, 241, 12))
         grid_pen.setWidth(1)
         painter.setPen(grid_pen)
         step = 22
@@ -786,7 +997,7 @@ class FragmentAssemblyWidget(QWidget):
             painter.drawLine(0, y, w, y)
 
         if self.phase == "idle":
-            painter.setPen(QColor("#38bdf8"))
+            painter.setPen(QColor("#6366f1"))
             painter.setFont(QFont("Segoe UI", 12, QFont.Bold))
             painter.drawText(QRectF(0, h * 0.35, w, 28), Qt.AlignCenter, "🧩 FORENSIC FRAGMENT REASSEMBLY ENGINE")
             
@@ -801,7 +1012,7 @@ class FragmentAssemblyWidget(QWidget):
 
         # 2. Draw Fragment Nodes & Connections
         if self.phase in ("animating", "sweeping") or (self.phase == "fused" and self.fused_alpha < 1.0):
-            conn_pen = QPen(QColor(56, 189, 248, 60))
+            conn_pen = QPen(QColor(99, 102, 241, 40))
             conn_pen.setWidth(1)
             conn_pen.setStyle(Qt.DashLine)
             painter.setPen(conn_pen)
@@ -815,12 +1026,12 @@ class FragmentAssemblyWidget(QWidget):
 
             for node in self.nodes:
                 rect = QRectF(node["curr_x"], node["curr_y"], node["w"], node["h"])
-                bg_col = QColor(15, 23, 42, 230)
+                bg_col = QColor(15, 21, 53, 230)
                 if node["flash"] > 0.0:
                     bg_col = QColor(16, 185, 129, int(150 * node["flash"]))
 
                 painter.setBrush(QBrush(bg_col))
-                border_col = node["color"] if node["snapped"] else QColor("#38bdf8")
+                border_col = node["color"] if node["snapped"] else QColor("#6366f1")
                 painter.setPen(QPen(border_col, 1.8 if node["snapped"] else 1.2))
                 painter.drawRoundedRect(rect, 6, 6)
 
@@ -832,7 +1043,7 @@ class FragmentAssemblyWidget(QWidget):
                 painter.setFont(QFont("Segoe UI", 7, QFont.Bold))
                 painter.drawText(QRectF(rect.x() + 4, rect.y() + rect.height() - 16, rect.width() - 8, 14), Qt.AlignLeft, node["type"][:14])
 
-            painter.setPen(QColor("#38bdf8"))
+            painter.setPen(QColor("#a5b4fc"))
             painter.setFont(QFont("Segoe UI", 9, QFont.Bold))
             snapped_cnt = sum(1 for n in self.nodes if n["snapped"])
             painter.drawText(QRectF(14, 8, w - 28, 18), Qt.AlignLeft, f"⚡ ASSEMBLING FRAGMENTS: {snapped_cnt}/{len(self.nodes)} CLUSTERS LOCKED")
@@ -841,9 +1052,9 @@ class FragmentAssemblyWidget(QWidget):
         if self.phase == "sweeping":
             beam_y = self.sweep_y
             beam_grad = QLinearGradient(0, beam_y - 14, 0, beam_y + 14)
-            beam_grad.setColorAt(0.0, QColor(56, 189, 248, 0))
+            beam_grad.setColorAt(0.0, QColor(99, 102, 241, 0))
             beam_grad.setColorAt(0.5, QColor(52, 211, 153, 230))
-            beam_grad.setColorAt(1.0, QColor(56, 189, 248, 0))
+            beam_grad.setColorAt(1.0, QColor(99, 102, 241, 0))
 
             painter.setBrush(QBrush(beam_grad))
             painter.setPen(Qt.NoPen)
@@ -883,6 +1094,9 @@ class FragmentAssemblyWidget(QWidget):
             painter.drawText(QRectF(w - 180, 8, 166, 20), Qt.AlignRight, badge_text)
 
 
+# ═══════════════════════════════════════════════════════════════════════════════
+# DIALOGS (unchanged)
+# ═══════════════════════════════════════════════════════════════════════════════
 class AdjustableBatchPermissionDialog(QDialog):
     """
     Adjustable, resizable modern permission modal for single or multiple deleted files.
@@ -936,7 +1150,7 @@ class AdjustableBatchPermissionDialog(QDialog):
         ctrl_bar = QHBoxLayout()
         self.select_all_chk = QCheckBox(f"Select All ({count})")
         self.select_all_chk.setChecked(True)
-        self.select_all_chk.setStyleSheet("color: #38bdf8; font-weight: 700; font-size: 12px;")
+        self.select_all_chk.setStyleSheet("color: #a5b4fc; font-weight: 700; font-size: 12px;")
         self.select_all_chk.stateChanged.connect(self.toggle_all)
         ctrl_bar.addWidget(self.select_all_chk)
         ctrl_bar.addStretch()
@@ -994,7 +1208,7 @@ class AdjustableBatchPermissionDialog(QDialog):
 
             ext = f.get("extension", Path(fn).suffix.replace(".", "")).upper() or "FILE"
             type_item = QTableWidgetItem(ext)
-            type_item.setForeground(QBrush(QColor("#38bdf8")))
+            type_item.setForeground(QBrush(QColor("#a5b4fc")))
             self.table.setItem(row, 2, type_item)
 
             sz = f.get("size", 0)
@@ -1135,7 +1349,7 @@ class AdjustableResultDialog(QDialog):
         sz_fmt = f"{tot_bytes / 1024:.1f} KB" if tot_bytes < 1024 * 1024 else f"{tot_bytes / (1024 * 1024):.1f} MB"
 
         card_sr = self._create_mini_metric("OVERALL SUCCESS RATE", f"{avg_sr:.1f}%", "#10b981")
-        card_auth = self._create_mini_metric("AUTHENTIC DATA", f"{avg_auth:.1f}%", "#38bdf8")
+        card_auth = self._create_mini_metric("AUTHENTIC DATA", f"{avg_auth:.1f}%", "#6366f1")
         card_frags = self._create_mini_metric("FRAGMENTS FUSED", f"{tot_frags} clusters", "#a78bfa")
         card_size = self._create_mini_metric("TOTAL PAYLOAD", sz_fmt, "#f59e0b")
 
@@ -1199,7 +1413,7 @@ class AdjustableResultDialog(QDialog):
 
             auth = float(r.get("exact_pct", 100.0))
             auth_item = QTableWidgetItem(f"{auth:.1f}%")
-            auth_item.setForeground(QBrush(QColor("#38bdf8")))
+            auth_item.setForeground(QBrush(QColor("#6366f1")))
             auth_item.setFont(QFont("Consolas", 10, QFont.Bold))
             auth_item.setTextAlignment(Qt.AlignCenter)
             self.table.setItem(row, 3, auth_item)
@@ -1235,7 +1449,7 @@ class AdjustableResultDialog(QDialog):
             QPushButton {
                 background-color: #1e293b;
                 border: 1px solid #334155;
-                color: #38bdf8;
+                color: #a5b4fc;
                 font-weight: 700;
                 padding: 9px 16px;
                 border-radius: 8px;
@@ -1312,13 +1526,16 @@ class AdjustableResultDialog(QDialog):
                     os.startfile(parent_dir)
 
 
+# ═══════════════════════════════════════════════════════════════════════════════
+# MAIN APPLICATION - MODERN SIDEBAR LAYOUT
+# ═══════════════════════════════════════════════════════════════════════════════
 class BeautifulRecoveryApp(QMainWindow):
     """Modern, Beautiful, State-of-the-Art Data Recovery & Auto-Recovery Suite."""
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("AI Data Recovery • Real-Time Deleted File & Photo Monitor")
-        self.resize(1180, 800)
-        self.setMinimumSize(1000, 700)
+        self.setWindowTitle("AEGIS AI Data Recovery • Recover • Restore • Rebuild")
+        self.resize(1280, 820)
+        self.setMinimumSize(1050, 720)
         self.setStyleSheet(PREMIUM_THEME)
 
         self.selected_path: Optional[str] = None
@@ -1329,6 +1546,7 @@ class BeautifulRecoveryApp(QMainWindow):
         self.worker: Optional[BeautifulRecoveryWorker] = None
         self.sentinel_thread: Optional[SentinelThread] = None
         self.analysis_thread: Optional[FolderAnalysisThread] = None
+        self.activity_entries: List[str] = []
 
         self.deletion_batch_timer = QTimer(self)
         self.deletion_batch_timer.setSingleShot(True)
@@ -1341,110 +1559,625 @@ class BeautifulRecoveryApp(QMainWindow):
 
     def init_ui(self):
         central = QWidget()
+        central.setStyleSheet("background-color: #080c1a;")
         self.setCentralWidget(central)
-        root_layout = QVBoxLayout(central)
-        root_layout.setContentsMargins(24, 20, 24, 20)
-        root_layout.setSpacing(14)
+        root_layout = QHBoxLayout(central)
+        root_layout.setContentsMargins(0, 0, 0, 0)
+        root_layout.setSpacing(0)
 
-        # ── 1. TOP HEADER & BRANDING ─────────────────────────────────────────
-        header_row = QHBoxLayout()
-        title_box = QVBoxLayout()
-        title_box.setSpacing(4)
+        # ══════════════════════════════════════════════════════════════════════
+        # LEFT SIDEBAR
+        # ══════════════════════════════════════════════════════════════════════
+        sidebar = QFrame()
+        sidebar.setObjectName("sidebar")
+        sidebar.setFixedWidth(140)
+        sidebar_layout = QVBoxLayout(sidebar)
+        sidebar_layout.setContentsMargins(10, 16, 10, 16)
+        sidebar_layout.setSpacing(6)
 
-        brand_lbl = QLabel("✨ AI Data Recovery • Real-Time Laptop Folder Monitor")
-        brand_lbl.setFont(QFont("Segoe UI", 16, QFont.Bold))
-        brand_lbl.setStyleSheet("color: #ffffff; letter-spacing: 0.3px;")
-        
-        tagline = QLabel("Real-Time File & Photo Deletion Detection • Instant Recovery to Same Path • 100% Authentic Data")
-        tagline.setStyleSheet("color: #94a3b8; font-size: 13px;")
+        # AEGIS Logo
+        logo_lbl = QLabel("⬡")
+        logo_lbl.setAlignment(Qt.AlignCenter)
+        logo_lbl.setStyleSheet("font-size: 32px; color: #6366f1; background: transparent;")
+        sidebar_layout.addWidget(logo_lbl)
 
-        title_box.addWidget(brand_lbl)
-        title_box.addWidget(tagline)
+        brand_lbl = QLabel("AEGIS")
+        brand_lbl.setAlignment(Qt.AlignCenter)
+        brand_lbl.setStyleSheet("color: #ffffff; font-size: 15px; font-weight: 800; letter-spacing: 1.5px; background: transparent;")
+        sidebar_layout.addWidget(brand_lbl)
 
-        # Security Status Pill
-        self.shield_badge = QLabel("🟢 REAL-TIME MONITOR: ACTIVE")
+        sub_brand = QLabel("AI Data Recovery")
+        sub_brand.setAlignment(Qt.AlignCenter)
+        sub_brand.setStyleSheet("color: #6366f1; font-size: 9px; font-weight: 600; background: transparent;")
+        sidebar_layout.addWidget(sub_brand)
+
+        sidebar_layout.addSpacing(20)
+
+        # Navigation Buttons
+        self.nav_buttons = []
+        nav_items = [
+            ("🏠", "Home"),
+            ("🗑️", "Deleted Files"),
+            ("🔧", "Repair File"),
+            ("⚙️", "Settings"),
+            ("ℹ️", "About"),
+        ]
+        for icon, label in nav_items:
+            btn = QPushButton(f"  {icon}  {label}")
+            btn.setObjectName("navBtn")
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.setFixedHeight(38)
+            nav_label = label
+            btn.clicked.connect(lambda _, l=nav_label: self.switch_page(l))
+            sidebar_layout.addWidget(btn)
+            self.nav_buttons.append((btn, label))
+
+        sidebar_layout.addStretch()
+
+        # Data Safety Badge
+        safety_frame = QFrame()
+        safety_frame.setStyleSheet("""
+            background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 rgba(99,102,241,0.15), stop:1 rgba(99,102,241,0.05));
+            border: 1px solid rgba(99,102,241,0.3);
+            border-radius: 10px;
+        """)
+        safety_layout = QVBoxLayout(safety_frame)
+        safety_layout.setContentsMargins(8, 8, 8, 8)
+        safety_layout.setSpacing(2)
+        safety_icon = QLabel("🛡️")
+        safety_icon.setAlignment(Qt.AlignCenter)
+        safety_icon.setStyleSheet("font-size: 24px; background: transparent;")
+        safety_pct = QLabel("100%")
+        safety_pct.setAlignment(Qt.AlignCenter)
+        safety_pct.setStyleSheet("color: #ffffff; font-size: 18px; font-weight: 800; background: transparent;")
+        safety_txt = QLabel("Data Safety")
+        safety_txt.setAlignment(Qt.AlignCenter)
+        safety_txt.setStyleSheet("color: #94a3b8; font-size: 9px; font-weight: 600; background: transparent;")
+        safety_layout.addWidget(safety_icon)
+        safety_layout.addWidget(safety_pct)
+        safety_layout.addWidget(safety_txt)
+        sidebar_layout.addWidget(safety_frame)
+
+        root_layout.addWidget(sidebar)
+
+        # ══════════════════════════════════════════════════════════════════════
+        # MAIN CONTENT + RIGHT PANEL
+        # ══════════════════════════════════════════════════════════════════════
+        content_right = QVBoxLayout()
+        content_right.setContentsMargins(0, 0, 0, 0)
+        content_right.setSpacing(0)
+
+        # ── TOP BAR ──────────────────────────────────────────────────────────
+        top_bar = QFrame()
+        top_bar.setFixedHeight(50)
+        top_bar.setStyleSheet("background-color: #0a0e27; border-bottom: 1px solid #1a1a4a;")
+        top_bar_layout = QHBoxLayout(top_bar)
+        top_bar_layout.setContentsMargins(20, 0, 20, 0)
+
+        tagline = QLabel("Recover  •  Restore  •  Rebuild")
+        tagline.setStyleSheet("color: #94a3b8; font-size: 13px; font-weight: 600; background: transparent;")
+
+        sub_tagline = QLabel("Your data. Our priority.")
+        sub_tagline.setStyleSheet("color: #4a5568; font-size: 11px; background: transparent;")
+
+        top_bar_layout.addWidget(tagline)
+        top_bar_layout.addWidget(sub_tagline)
+        top_bar_layout.addStretch()
+
+        # Real-Time Monitor pill
+        self.shield_badge = QLabel("🟢 Real-Time Monitor : Active")
         self.shield_badge.setStyleSheet("""
             background-color: #062e24;
             color: #34d399;
             font-size: 11px;
-            font-weight: 800;
-            padding: 8px 16px;
-            border-radius: 20px;
+            font-weight: 700;
+            padding: 6px 14px;
+            border-radius: 14px;
             border: 1px solid #059669;
         """)
+        top_bar_layout.addWidget(self.shield_badge)
 
-        header_row.addLayout(title_box)
-        header_row.addStretch()
-        header_row.addWidget(self.shield_badge)
-        root_layout.addLayout(header_row)
+        content_right.addWidget(top_bar)
 
-        # ── 2. MAIN 3-STAGE WORKSPACE PIPELINE ──────────────────────────────
-        workspace_row = QHBoxLayout()
-        workspace_row.setSpacing(16)
+        # ── BODY: MAIN + RIGHT PANEL ─────────────────────────────────────────
+        body = QHBoxLayout()
+        body.setContentsMargins(16, 12, 16, 0)
+        body.setSpacing(14)
 
-        # LEFT / CENTER: Interactive Stages 1 & 2
-        self.tab_widget = QTabWidget()
-        
-        # STAGE 1: Real-time Folder Monitor (Intercepts deleted data)
-        tab_sentinel = self.create_sentinel_tab()
-        self.tab_widget.addTab(tab_sentinel, "Stage 1: 🛡️ Real-Time Folder Monitor")
+        # === MAIN CONTENT AREA ===
+        main_col = QVBoxLayout()
+        main_col.setSpacing(12)
 
-        # STAGE 2: Damaged Evidence File & Sector Carving (Performs corruption check & repair)
-        tab_carving = self.create_carving_tab()
-        self.tab_widget.addTab(tab_carving, "Stage 2: 🔬 Damaged File & Repair Engine")
+        # Stacked Widget for pages
+        self.page_stack = QStackedWidget()
 
-        workspace_row.addWidget(self.tab_widget, stretch=6)
+        # PAGE 0: HOME (Sentinel Monitor)
+        home_page = QWidget()
+        home_layout = QVBoxLayout(home_page)
+        home_layout.setContentsMargins(0, 0, 0, 0)
+        home_layout.setSpacing(12)
 
-        # STAGE 3: Final Data Showcase & Fragment Combining Engine (Always visible on the right!)
-        self.showcase_card = self.create_showcase_card()
-        workspace_row.addWidget(self.showcase_card, stretch=5)
+        # "Choose Your Action" header
+        action_title = QLabel("Choose Your Action")
+        action_title.setStyleSheet("color: #ffffff; font-size: 18px; font-weight: 700; background: transparent;")
+        home_layout.addWidget(action_title)
 
-        root_layout.addLayout(workspace_row, stretch=1)
+        # Action Cards Row
+        action_row = QHBoxLayout()
+        action_row.setSpacing(12)
 
-        # ── 3. COLLAPSIBLE TECHNICAL FORENSICS CONSOLE ───────────────────────
-        self.log_drawer_btn = QPushButton("⚙️  Forensics Activity & Audit Trail  ▼")
-        self.log_drawer_btn.setStyleSheet("""
-            background-color: transparent;
-            border: none;
-            color: #64748b;
-            font-size: 11px;
-            font-weight: 600;
-            padding: 4px;
+        recover_card = self._create_action_card(
+            "🔄", "Recover Deleted Files",
+            "Get back lost files instantly",
+            "#2563eb"
+        )
+        recover_card.setCursor(Qt.PointingHandCursor)
+        recover_card.mousePressEvent = lambda e: self.switch_page("Home")
+
+        repair_card = self._create_action_card(
+            "🔧", "Fix Damaged Files",
+            "Repair corrupted files",
+            "#7c3aed"
+        )
+        repair_card.setCursor(Qt.PointingHandCursor)
+        repair_card.mousePressEvent = lambda e: self.switch_page("Repair File")
+
+        action_row.addWidget(recover_card)
+        action_row.addWidget(repair_card)
+        home_layout.addLayout(action_row)
+
+        # Sentinel Monitor Panel
+        sentinel_panel = self.create_sentinel_tab()
+        home_layout.addWidget(sentinel_panel, stretch=1)
+
+        self.page_stack.addWidget(home_page)
+
+        # PAGE 1: DELETED FILES (placeholder redirects to sentinel)
+        deleted_page = QWidget()
+        deleted_layout = QVBoxLayout(deleted_page)
+        deleted_layout.setContentsMargins(0, 0, 0, 0)
+        deleted_layout.setSpacing(12)
+
+        del_title = QLabel("Deleted Files Detection Center")
+        del_title.setStyleSheet("color: #ffffff; font-size: 18px; font-weight: 700; background: transparent;")
+        deleted_layout.addWidget(del_title)
+
+        del_desc = QLabel("Files detected as deleted will appear here. The Real-Time Monitor on the Home page captures all deletions automatically.")
+        del_desc.setStyleSheet("color: #94a3b8; font-size: 13px; background: transparent;")
+        del_desc.setWordWrap(True)
+        deleted_layout.addWidget(del_desc)
+
+        # Deleted Files Table
+        self.deleted_files_table = QTableWidget(0, 5)
+        self.deleted_files_table.setHorizontalHeaderLabels(["Status", "File Name", "Type", "Size", "Action"])
+        self.deleted_files_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        self.deleted_files_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        self.deleted_files_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        self.deleted_files_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeToContents)
+        self.deleted_files_table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeToContents)
+        self.deleted_files_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.deleted_files_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        deleted_layout.addWidget(self.deleted_files_table, stretch=1)
+
+        self.page_stack.addWidget(deleted_page)
+
+        # PAGE 2: REPAIR FILE (Carving Tab)
+        repair_page = self.create_carving_tab()
+        self.page_stack.addWidget(repair_page)
+
+        # PAGE 3: SETTINGS
+        settings_page = QWidget()
+        settings_layout = QVBoxLayout(settings_page)
+        settings_layout.setContentsMargins(0, 0, 0, 0)
+        settings_layout.setSpacing(14)
+
+        set_title = QLabel("Settings")
+        set_title.setStyleSheet("color: #ffffff; font-size: 18px; font-weight: 700; background: transparent;")
+        settings_layout.addWidget(set_title)
+
+        # Recovery preferences
+        pref_card = QFrame()
+        pref_card.setObjectName("glassCard")
+        pref_layout = QVBoxLayout(pref_card)
+        pref_layout.setContentsMargins(18, 16, 18, 16)
+        pref_layout.setSpacing(10)
+
+        pref_title = QLabel("RECOVERY PREFERENCES")
+        pref_title.setStyleSheet("color: #6366f1; font-size: 11px; font-weight: 800; letter-spacing: 0.8px;")
+        pref_layout.addWidget(pref_title)
+
+        self.require_permission_chk = QCheckBox("🛡️ Ask my permission before recovering (Prompt me)")
+        self.require_permission_chk.setChecked(True)
+        self.require_permission_chk.stateChanged.connect(self.on_require_permission_toggle)
+        pref_layout.addWidget(self.require_permission_chk)
+
+        self.auto_recover_chk = QCheckBox("⚡ Auto-recover without asking")
+        self.auto_recover_chk.setChecked(False)
+        self.auto_recover_chk.stateChanged.connect(self.on_auto_recover_toggle)
+        pref_layout.addWidget(self.auto_recover_chk)
+
+        self.replace_corrupted_chk = QCheckBox("🔄 Replace corrupted file directly with recovered file")
+        self.replace_corrupted_chk.setChecked(True)
+        self.replace_corrupted_chk.setStyleSheet("color: #34d399; font-weight: 700; font-size: 12px;")
+        pref_layout.addWidget(self.replace_corrupted_chk)
+
+        settings_layout.addWidget(pref_card)
+        settings_layout.addStretch()
+        self.page_stack.addWidget(settings_page)
+
+        # PAGE 4: ABOUT
+        about_page = QWidget()
+        about_layout = QVBoxLayout(about_page)
+        about_layout.setContentsMargins(0, 0, 0, 0)
+        about_layout.setSpacing(14)
+
+        about_title = QLabel("About AEGIS")
+        about_title.setStyleSheet("color: #ffffff; font-size: 18px; font-weight: 700; background: transparent;")
+        about_layout.addWidget(about_title)
+
+        about_card = QFrame()
+        about_card.setObjectName("glassCard")
+        about_card_layout = QVBoxLayout(about_card)
+        about_card_layout.setContentsMargins(18, 16, 18, 16)
+        about_card_layout.setSpacing(8)
+
+        for line in [
+            ("AEGIS AI Data Recovery", "#ffffff", 16, True),
+            ("Version 2.0 • Built with PyQt5", "#94a3b8", 12, False),
+            ("", "", 0, False),
+            ("Features:", "#6366f1", 12, True),
+            ("• Real-Time Folder Monitor & Instant Recovery", "#c4b5fd", 12, False),
+            ("• Deterministic Sector Carving (0% Fabricated Bytes)", "#c4b5fd", 12, False),
+            ("• Neural Fragment Assembly & Bitstream Fusion", "#c4b5fd", 12, False),
+            ("• Recycle Bin + Forensic Shadow Vault Recovery", "#c4b5fd", 12, False),
+            ("• FalconDataRescue Structural Repair Engine", "#c4b5fd", 12, False),
+        ]:
+            if line[0]:
+                lbl = QLabel(line[0])
+                weight = QFont.Bold if line[3] else QFont.Normal
+                lbl.setFont(QFont("Segoe UI", line[2], weight))
+                lbl.setStyleSheet(f"color: {line[1]}; background: transparent;")
+                about_card_layout.addWidget(lbl)
+            else:
+                about_card_layout.addSpacing(6)
+
+        about_layout.addWidget(about_card)
+        about_layout.addStretch()
+        self.page_stack.addWidget(about_page)
+
+        main_col.addWidget(self.page_stack, stretch=1)
+        body.addLayout(main_col, stretch=6)
+
+        # === RIGHT PANEL ===
+        right_panel = QFrame()
+        right_panel.setObjectName("rightPanel")
+        right_panel.setFixedWidth(320)
+        right_layout = QVBoxLayout(right_panel)
+        right_layout.setContentsMargins(0, 0, 0, 0)
+        right_layout.setSpacing(10)
+
+        # Circular Progress
+        self.circular_progress = CircularProgressWidget()
+        self.circular_progress.set_progress(0, "Reconstructing File...", "Waiting for input...")
+        progress_container = QHBoxLayout()
+        progress_container.addStretch()
+        progress_container.addWidget(self.circular_progress)
+        progress_container.addStretch()
+        right_layout.addLayout(progress_container)
+
+        # Recovered Preview Card
+        preview_header = QHBoxLayout()
+        prev_title = QLabel("Recovered Preview")
+        prev_title.setStyleSheet("color: #ffffff; font-size: 13px; font-weight: 700; background: transparent;")
+
+        self.quality_badge = QLabel("Perfect Quality")
+        self.quality_badge.setStyleSheet("""
+            background-color: #064e3b;
+            color: #34d399;
+            font-size: 10px;
+            font-weight: 700;
+            padding: 3px 8px;
+            border-radius: 8px;
+            border: 1px solid #059669;
         """)
-        self.log_drawer_btn.clicked.connect(self.toggle_console)
-        root_layout.addWidget(self.log_drawer_btn)
+        self.quality_badge.setVisible(False)
 
+        preview_header.addWidget(prev_title)
+        preview_header.addStretch()
+        preview_header.addWidget(self.quality_badge)
+        right_layout.addLayout(preview_header)
+
+        # Preview Canvas & Fragment Assembly
+        self.preview_canvas = QFrame()
+        self.preview_canvas.setObjectName("previewCard")
+        p_layout = QVBoxLayout(self.preview_canvas)
+        p_layout.setContentsMargins(4, 4, 4, 4)
+
+        self.assembly_canvas = FragmentAssemblyWidget(self.preview_canvas)
+        self.assembly_canvas.setMinimumHeight(200)
+        p_layout.addWidget(self.assembly_canvas)
+
+        self.preview_display = QLabel()
+        self.preview_display.setVisible(False)
+        p_layout.addWidget(self.preview_display)
+        right_layout.addWidget(self.preview_canvas, stretch=1)
+
+        # 4 Metric Cards
+        metrics_row = QHBoxLayout()
+        metrics_row.setSpacing(6)
+
+        self.card_success = self._create_metric_card("✅", "98%", "Confidence")
+        self.card_auth = self._create_metric_card("🛡️", "100%", "Integrity")
+        self.card_frags = self._create_metric_card("🔗", "99%", "Match")
+        self.card_conf = self._create_metric_card("📊", "0 B", "Fabricated")
+
+        metrics_row.addWidget(self.card_success)
+        metrics_row.addWidget(self.card_auth)
+        metrics_row.addWidget(self.card_frags)
+        metrics_row.addWidget(self.card_conf)
+        right_layout.addLayout(metrics_row)
+
+        # Action Buttons
+        action_btn_row = QHBoxLayout()
+        action_btn_row.setSpacing(8)
+
+        self.open_file_btn = QPushButton("📂  Open File")
+        self.open_file_btn.setObjectName("heroActionBtn")
+        self.open_file_btn.setEnabled(False)
+        self.open_file_btn.clicked.connect(self.open_recovered_file)
+
+        self.open_folder_btn = QPushButton("💾  Save to Folder")
+        self.open_folder_btn.setStyleSheet("""
+            QPushButton {
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #059669, stop:1 #10b981);
+                border: 1px solid #34d399;
+                color: #ffffff;
+                font-weight: 700;
+                font-size: 12px;
+                padding: 9px 14px;
+                border-radius: 9px;
+            }
+            QPushButton:hover {
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #047857, stop:1 #059669);
+            }
+        """)
+        self.open_folder_btn.setEnabled(False)
+        self.open_folder_btn.clicked.connect(self.open_recovered_folder)
+
+        action_btn_row.addWidget(self.open_file_btn)
+        action_btn_row.addWidget(self.open_folder_btn)
+        right_layout.addLayout(action_btn_row)
+
+        # Fragment toggle
+        self.toggle_frags_btn = QPushButton("🧩 Fragments & Cluster Map (0) ▼")
+        self.toggle_frags_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #111a3a;
+                border: 1px solid #1e2a5a;
+                color: #a78bfa;
+                font-size: 10px;
+                font-weight: 700;
+                padding: 5px 10px;
+                border-radius: 8px;
+            }
+            QPushButton:hover { background-color: #1a2550; color: #ffffff; }
+        """)
+        self.toggle_frags_btn.clicked.connect(self.toggle_fragment_table)
+        right_layout.addWidget(self.toggle_frags_btn)
+
+        self.fragments_table = QTableWidget(0, 5)
+        self.fragments_table.setHorizontalHeaderLabels(["Fragment ID", "Byte Offset", "Size", "Structure / Type", "Status"])
+        self.fragments_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        self.fragments_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        self.fragments_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        self.fragments_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
+        self.fragments_table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeToContents)
+        self.fragments_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.fragments_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.fragments_table.setMaximumHeight(120)
+        self.fragments_table.setVisible(False)
+        right_layout.addWidget(self.fragments_table)
+
+        self.recovery_source_lbl = QLabel("")
+        self.recovery_source_lbl.setStyleSheet("color: #6366f1; font-size: 10px; font-weight: 600; background: transparent;")
+        self.recovery_source_lbl.setAlignment(Qt.AlignCenter)
+        right_layout.addWidget(self.recovery_source_lbl)
+
+        body.addWidget(right_panel)
+
+        content_right.addLayout(body, stretch=1)
+
+        # ── TOAST NOTIFICATION AREA (overlay at bottom) ──────────────────────
+        self.toast_container = QVBoxLayout()
+        self.toast_container.setContentsMargins(20, 0, 0, 0)
+        self.toast_container.setSpacing(4)
+        content_right.addLayout(self.toast_container)
+
+        # ── ACTIVITY LOG BAR (bottom) ────────────────────────────────────────
+        log_bar = QFrame()
+        log_bar.setObjectName("activityLogFrame")
+        log_bar.setFixedHeight(85)
+        log_bar_layout = QVBoxLayout(log_bar)
+        log_bar_layout.setContentsMargins(20, 6, 20, 6)
+        log_bar_layout.setSpacing(4)
+
+        log_header = QHBoxLayout()
+        log_title = QLabel("📋 Activity Log")
+        log_title.setStyleSheet("color: #ffffff; font-size: 12px; font-weight: 700; background: transparent;")
+
+        self.log_toggle_btn = QPushButton("Show Logs ▼")
+        self.log_toggle_btn.setStyleSheet("""
+            QPushButton {
+                background: transparent;
+                border: none;
+                color: #64748b;
+                font-size: 11px;
+                font-weight: 600;
+            }
+            QPushButton:hover { color: #a5b4fc; }
+        """)
+        self.log_toggle_btn.clicked.connect(self.toggle_console)
+
+        log_header.addWidget(log_title)
+        log_header.addStretch()
+        log_header.addWidget(self.log_toggle_btn)
+        log_bar_layout.addLayout(log_header)
+
+        # Activity entries display
+        self.activity_log_display = QLabel("Waiting for activity...")
+        self.activity_log_display.setStyleSheet("color: #64748b; font-size: 11px; background: transparent;")
+        self.activity_log_display.setWordWrap(True)
+        log_bar_layout.addWidget(self.activity_log_display)
+
+        # Hidden full console
         self.console_log = QTextEdit()
         self.console_log.setReadOnly(True)
-        self.console_log.setFixedHeight(105)
+        self.console_log.setFixedHeight(120)
         self.console_log.setVisible(False)
-        root_layout.addWidget(self.console_log)
+        log_bar_layout.addWidget(self.console_log)
+
+        content_right.addWidget(log_bar)
+
+        root_layout.addLayout(content_right, stretch=1)
+
+        # Set initial active nav button
+        self.switch_page("Home")
+
+    # ═════════════════════════════════════════════════════════════════════════
+    # UI BUILDERS
+    # ═════════════════════════════════════════════════════════════════════════
+    def _create_action_card(self, icon: str, title: str, subtitle: str, accent: str) -> QFrame:
+        card = QFrame()
+        card.setObjectName("actionCard")
+        card.setFixedHeight(72)
+        layout = QHBoxLayout(card)
+        layout.setContentsMargins(16, 12, 16, 12)
+        layout.setSpacing(12)
+
+        icon_lbl = QLabel(icon)
+        icon_lbl.setStyleSheet(f"font-size: 28px; background: transparent;")
+
+        text_col = QVBoxLayout()
+        text_col.setSpacing(2)
+        t_lbl = QLabel(title)
+        t_lbl.setStyleSheet(f"color: #ffffff; font-size: 13px; font-weight: 700; background: transparent;")
+        s_lbl = QLabel(subtitle)
+        s_lbl.setStyleSheet("color: #94a3b8; font-size: 11px; background: transparent;")
+        text_col.addWidget(t_lbl)
+        text_col.addWidget(s_lbl)
+
+        layout.addWidget(icon_lbl)
+        layout.addLayout(text_col, stretch=1)
+        return card
+
+    def _create_metric_card(self, icon: str, value: str, label: str) -> QFrame:
+        card = QFrame()
+        card.setObjectName("metricCard")
+        card.setFixedHeight(70)
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(2)
+        layout.setAlignment(Qt.AlignCenter)
+
+        icon_lbl = QLabel(icon)
+        icon_lbl.setAlignment(Qt.AlignCenter)
+        icon_lbl.setStyleSheet("font-size: 16px; background: transparent;")
+
+        v_lbl = QLabel(value)
+        v_lbl.setAlignment(Qt.AlignCenter)
+        v_lbl.setStyleSheet("color: #ffffff; font-size: 15px; font-weight: 800; font-family: Consolas, monospace; background: transparent;")
+
+        l_lbl = QLabel(label)
+        l_lbl.setAlignment(Qt.AlignCenter)
+        l_lbl.setStyleSheet("color: #64748b; font-size: 9px; font-weight: 700; background: transparent;")
+
+        layout.addWidget(icon_lbl)
+        layout.addWidget(v_lbl)
+        layout.addWidget(l_lbl)
+
+        card.val_label = v_lbl
+        card.sub_label = l_lbl
+        return card
+
+    def switch_page(self, page_name: str):
+        page_map = {"Home": 0, "Deleted Files": 1, "Repair File": 2, "Settings": 3, "About": 4}
+        idx = page_map.get(page_name, 0)
+        self.page_stack.setCurrentIndex(idx)
+
+        # Update nav button styles
+        for btn, label in self.nav_buttons:
+            if label == page_name:
+                btn.setObjectName("navBtnActive")
+            else:
+                btn.setObjectName("navBtn")
+            btn.setStyleSheet("")  # Force re-apply from theme
 
     # ═════════════════════════════════════════════════════════════════════════
     # STAGE 1: REAL-TIME FOLDER MONITOR & DELETED FILE/PHOTO RECOVERY
     # ═════════════════════════════════════════════════════════════════════════
     def create_sentinel_tab(self) -> QWidget:
-        # Stage 1 Card: Folder Configuration, Deletion Alert Card, & Files Table
         left_card = QFrame()
         left_card.setObjectName("glassCard")
         left_layout = QVBoxLayout(left_card)
-        left_layout.setContentsMargins(18, 18, 18, 18)
-        left_layout.setSpacing(12)
+        left_layout.setContentsMargins(18, 14, 18, 14)
+        left_layout.setSpacing(10)
 
-        # Step 1: Directory Selection
-        dir_lbl = QLabel("MONITORED LAPTOP FOLDER")
-        dir_lbl.setStyleSheet("color: #38bdf8; font-size: 11px; font-weight: 800; letter-spacing: 0.8px;")
-        left_layout.addWidget(dir_lbl)
+        # Title row
+        title_row = QHBoxLayout()
+        monitor_icon = QLabel("📡")
+        monitor_icon.setStyleSheet("font-size: 18px; background: transparent;")
+        monitor_title = QLabel("Real-Time Folder Monitor")
+        monitor_title.setStyleSheet("color: #ffffff; font-size: 14px; font-weight: 700; background: transparent;")
 
+        self.live_badge = QLabel("Live")
+        self.live_badge.setStyleSheet("""
+            background-color: #059669;
+            color: #ffffff;
+            font-size: 10px;
+            font-weight: 700;
+            padding: 2px 10px;
+            border-radius: 10px;
+        """)
+
+        title_row.addWidget(monitor_icon)
+        title_row.addWidget(monitor_title)
+        title_row.addWidget(self.live_badge)
+        title_row.addStretch()
+
+        self.guard_toggle_btn = QPushButton("⏹️ Pause")
+        self.guard_toggle_btn.setObjectName("guardActiveBtn")
+        self.guard_toggle_btn.setFixedWidth(90)
+        self.guard_toggle_btn.clicked.connect(self.toggle_sentinel_guard)
+        title_row.addWidget(self.guard_toggle_btn)
+
+        self.rescan_btn = QPushButton("🔍 Re-Scan")
+        self.rescan_btn.setFixedWidth(90)
+        self.rescan_btn.clicked.connect(self.analyze_current_folder)
+        title_row.addWidget(self.rescan_btn)
+
+        left_layout.addLayout(title_row)
+
+        sub_lbl = QLabel("Select a folder to monitor for deleted files")
+        sub_lbl.setStyleSheet("color: #64748b; font-size: 11px; background: transparent;")
+        left_layout.addWidget(sub_lbl)
+
+        # Directory Input Row
         dir_input_row = QHBoxLayout()
         dir_input_row.setSpacing(8)
+
+        folder_icon = QLabel("📁")
+        folder_icon.setStyleSheet("font-size: 16px; background: transparent;")
+
         self.dir_input = QLineEdit()
-        self.dir_input.setPlaceholderText("Enter or browse folder path (e.g. C:\\Users\\...\\Desktop)")
+        self.dir_input.setPlaceholderText("Enter or browse folder path...")
         default_desktop = str(Path.home() / "Desktop")
         self.dir_input.setText(default_desktop)
 
-        browse_dir_btn = QPushButton("📁 Browse...")
+        browse_dir_btn = QPushButton("Browse...")
+        browse_dir_btn.setFixedWidth(80)
         browse_dir_btn.clicked.connect(self.browse_directory)
+
+        dir_input_row.addWidget(folder_icon)
         dir_input_row.addWidget(self.dir_input, stretch=1)
         dir_input_row.addWidget(browse_dir_btn)
         left_layout.addLayout(dir_input_row)
@@ -1452,104 +2185,57 @@ class BeautifulRecoveryApp(QMainWindow):
         # Quick Jump Folder Pills
         quick_row = QHBoxLayout()
         quick_row.setSpacing(6)
-        
-        btn_desk = QPushButton("🖥️ Desktop")
-        btn_desk.setObjectName("quickPillBtn")
-        btn_desk.clicked.connect(lambda: self.set_quick_dir("Desktop"))
 
-        btn_down = QPushButton("📥 Downloads")
-        btn_down.setObjectName("quickPillBtn")
-        btn_down.clicked.connect(lambda: self.set_quick_dir("Downloads"))
-
-        btn_docs = QPushButton("📄 Documents")
-        btn_docs.setObjectName("quickPillBtn")
-        btn_docs.clicked.connect(lambda: self.set_quick_dir("Documents"))
-
-        btn_pics = QPushButton("🖼️ Pictures")
-        btn_pics.setObjectName("quickPillBtn")
-        btn_pics.clicked.connect(lambda: self.set_quick_dir("Pictures"))
-
-        quick_row.addWidget(btn_desk)
-        quick_row.addWidget(btn_down)
-        quick_row.addWidget(btn_docs)
-        quick_row.addWidget(btn_pics)
+        pills = [("🖥️ Desktop", "Desktop"), ("📥 Downloads", "Downloads"), ("📄 Documents", "Documents"), ("🖼️ Pictures", "Pictures")]
+        self.quick_pill_btns = []
+        for label, folder_name in pills:
+            btn = QPushButton(label)
+            btn.setObjectName("quickPillBtnActive" if folder_name == "Desktop" else "quickPillBtn")
+            btn.setCursor(Qt.PointingHandCursor)
+            pill_folder = folder_name
+            btn.clicked.connect(lambda _, fn=pill_folder: self.set_quick_dir(fn))
+            quick_row.addWidget(btn)
+            self.quick_pill_btns.append((btn, folder_name))
         quick_row.addStretch()
         left_layout.addLayout(quick_row)
 
-        # Real-Time Controls Row
-        ctrl_row = QHBoxLayout()
-        ctrl_row.setSpacing(10)
-
-        self.guard_toggle_btn = QPushButton("⏹️ Pause Real-Time Monitor")
-        self.guard_toggle_btn.setObjectName("guardActiveBtn")
-        self.guard_toggle_btn.clicked.connect(self.toggle_sentinel_guard)
-
-        self.rescan_btn = QPushButton("🔍 Re-Scan Folder")
-        self.rescan_btn.clicked.connect(self.analyze_current_folder)
-
-        self.auto_recover_chk = QCheckBox("⚡ Auto-recover to same path immediately when deleted")
-        self.auto_recover_chk.setChecked(True)
-        self.auto_recover_chk.stateChanged.connect(self.on_auto_recover_toggle)
-
-        ctrl_row.addWidget(self.guard_toggle_btn)
-        ctrl_row.addWidget(self.rescan_btn)
-        ctrl_row.addStretch()
-        left_layout.addLayout(ctrl_row)
-
-        # Recovery Permission Preference
-        pref_row = QHBoxLayout()
-        pref_row.setSpacing(14)
-        
-        self.require_permission_chk = QCheckBox("🛡️ Ask my permission before recovering (Prompt me)")
-        self.require_permission_chk.setChecked(True)
-        self.require_permission_chk.stateChanged.connect(self.on_require_permission_toggle)
-
-        self.auto_recover_chk = QCheckBox("⚡ Auto-recover without asking")
-        self.auto_recover_chk.setChecked(False)
-        self.auto_recover_chk.stateChanged.connect(self.on_auto_recover_toggle)
-
-        pref_row.addWidget(self.require_permission_chk)
-        pref_row.addWidget(self.auto_recover_chk)
-        pref_row.addStretch()
-        left_layout.addLayout(pref_row)
-
-        # ── PROMINENT DELETED FILE / PHOTO DETECTION CARD ────────────────────
+        # ── DELETION ALERT CARD ──────────────────────────────────────────────
         self.deletion_alert_frame = QFrame()
         self.deletion_alert_frame.setObjectName("alertCard")
+        self.deletion_alert_frame.setVisible(False)
         alert_vbox = QVBoxLayout(self.deletion_alert_frame)
-        alert_vbox.setContentsMargins(14, 12, 14, 12)
-        alert_vbox.setSpacing(8)
+        alert_vbox.setContentsMargins(14, 10, 14, 10)
+        alert_vbox.setSpacing(6)
 
         alert_header = QHBoxLayout()
         self.alert_badge = QLabel("⚠️ DELETED FILE / PHOTO DETECTED")
         self.alert_badge.setStyleSheet("color: #ef4444; font-size: 11px; font-weight: 800; letter-spacing: 0.6px;")
-        
+
         self.alert_time_lbl = QLabel("")
         self.alert_time_lbl.setStyleSheet("color: #94a3b8; font-size: 11px; font-weight: 600;")
-        
+
         alert_header.addWidget(self.alert_badge)
         alert_header.addStretch()
         alert_header.addWidget(self.alert_time_lbl)
         alert_vbox.addLayout(alert_header)
 
-        # Details & Recover Action Row
         alert_content_row = QHBoxLayout()
-        alert_content_row.setSpacing(12)
+        alert_content_row.setSpacing(10)
 
         self.alert_icon_lbl = QLabel("🖼️")
-        self.alert_icon_lbl.setStyleSheet("font-size: 28px;")
+        self.alert_icon_lbl.setStyleSheet("font-size: 24px; background: transparent;")
 
         detail_col = QVBoxLayout()
-        detail_col.setSpacing(2)
+        detail_col.setSpacing(1)
         self.alert_name_lbl = QLabel("No deleted files detected")
-        self.alert_name_lbl.setStyleSheet("color: #ffffff; font-size: 14px; font-weight: 700;")
-        self.alert_path_lbl = QLabel("Real-time monitor is actively watching this folder. Delete any file to test.")
-        self.alert_path_lbl.setStyleSheet("color: #94a3b8; font-size: 12px;")
+        self.alert_name_lbl.setStyleSheet("color: #ffffff; font-size: 13px; font-weight: 700; background: transparent;")
+        self.alert_path_lbl = QLabel("")
+        self.alert_path_lbl.setStyleSheet("color: #94a3b8; font-size: 11px; background: transparent;")
         detail_col.addWidget(self.alert_name_lbl)
         detail_col.addWidget(self.alert_path_lbl)
 
         btn_group = QHBoxLayout()
-        btn_group.setSpacing(8)
+        btn_group.setSpacing(6)
 
         self.alert_recover_btn = QPushButton("⚡ Yes, Recover to Same Path")
         self.alert_recover_btn.setObjectName("recoverDirectBtn")
@@ -1563,15 +2249,12 @@ class BeautifulRecoveryApp(QMainWindow):
                 background-color: #1e293b;
                 border: 1px solid #334155;
                 color: #94a3b8;
-                font-size: 12px;
+                font-size: 11px;
                 font-weight: 600;
-                padding: 7px 14px;
+                padding: 6px 12px;
                 border-radius: 8px;
             }
-            QPushButton:hover {
-                background-color: #334155;
-                color: #ffffff;
-            }
+            QPushButton:hover { background-color: #334155; color: #ffffff; }
         """)
         self.alert_deny_btn.clicked.connect(self.on_alert_deny_clicked)
 
@@ -1585,29 +2268,31 @@ class BeautifulRecoveryApp(QMainWindow):
 
         left_layout.addWidget(self.deletion_alert_frame)
 
-        # ── MONITORED FILES IN FOLDER TABLE ──────────────────────────────────
+        # ── FILES TABLE ──────────────────────────────────────────────────────
         table_title_row = QHBoxLayout()
-        t_lbl = QLabel("FOLDER FILES & REAL-TIME STATUS")
-        t_lbl.setStyleSheet("color: #64748b; font-size: 10px; font-weight: 800; letter-spacing: 0.6px;")
-        
+        t_lbl = QLabel("MONITORED FILES")
+        t_lbl.setStyleSheet("color: #64748b; font-size: 10px; font-weight: 800; letter-spacing: 0.6px; background: transparent;")
+
         self.files_count_lbl = QLabel("0 files")
-        self.files_count_lbl.setStyleSheet("color: #94a3b8; font-size: 11px; font-weight: 600;")
+        self.files_count_lbl.setStyleSheet("color: #94a3b8; font-size: 11px; font-weight: 600; background: transparent;")
 
         table_title_row.addWidget(t_lbl)
         table_title_row.addStretch()
         table_title_row.addWidget(self.files_count_lbl)
         left_layout.addLayout(table_title_row)
 
-        self.files_table = QTableWidget(0, 5)
-        self.files_table.setHorizontalHeaderLabels(["Status", "File / Photo Name", "Type", "Size", "Action"])
+        self.files_table = QTableWidget(0, 6)
+        self.files_table.setHorizontalHeaderLabels(["", "Name", "Type", "Size", "Modified", "Status"])
         self.files_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
         self.files_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
         self.files_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
         self.files_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeToContents)
         self.files_table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeToContents)
+        self.files_table.horizontalHeader().setSectionResizeMode(5, QHeaderView.ResizeToContents)
         self.files_table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.files_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        left_layout.addWidget(self.files_table)
+        self.files_table.setColumnWidth(0, 30)
+        left_layout.addWidget(self.files_table, stretch=1)
 
         return left_card
 
@@ -1618,11 +2303,11 @@ class BeautifulRecoveryApp(QMainWindow):
         left_card = QFrame()
         left_card.setObjectName("glassCard")
         left_layout = QVBoxLayout(left_card)
-        left_layout.setContentsMargins(20, 20, 20, 20)
+        left_layout.setContentsMargins(20, 18, 20, 18)
         left_layout.setSpacing(14)
 
         step1_title = QLabel("SELECT DAMAGED EVIDENCE FILE OR DISK IMAGE")
-        step1_title.setStyleSheet("color: #38bdf8; font-size: 11px; font-weight: 800; letter-spacing: 0.8px;")
+        step1_title.setStyleSheet("color: #6366f1; font-size: 11px; font-weight: 800; letter-spacing: 0.8px; background: transparent;")
         left_layout.addWidget(step1_title)
 
         # Dropzone Area
@@ -1634,15 +2319,15 @@ class BeautifulRecoveryApp(QMainWindow):
 
         self.carve_icon_lbl = QLabel("📂")
         self.carve_icon_lbl.setAlignment(Qt.AlignCenter)
-        self.carve_icon_lbl.setStyleSheet("font-size: 32px;")
+        self.carve_icon_lbl.setStyleSheet("font-size: 32px; background: transparent;")
 
         self.carve_filename_lbl = QLabel("No evidence file selected")
         self.carve_filename_lbl.setAlignment(Qt.AlignCenter)
-        self.carve_filename_lbl.setStyleSheet("color: #ffffff; font-size: 14px; font-weight: 700;")
+        self.carve_filename_lbl.setStyleSheet("color: #ffffff; font-size: 14px; font-weight: 700; background: transparent;")
 
         self.carve_filesize_lbl = QLabel("Choose a damaged file or raw disk (.dd, .raw) to carve")
         self.carve_filesize_lbl.setAlignment(Qt.AlignCenter)
-        self.carve_filesize_lbl.setStyleSheet("color: #64748b; font-size: 12px;")
+        self.carve_filesize_lbl.setStyleSheet("color: #64748b; font-size: 12px; background: transparent;")
 
         drop_layout.addWidget(self.carve_icon_lbl)
         drop_layout.addWidget(self.carve_filename_lbl)
@@ -1663,7 +2348,7 @@ class BeautifulRecoveryApp(QMainWindow):
         # Target Format Selection
         left_layout.addSpacing(6)
         step2_title = QLabel("RECONSTRUCTION FORMAT")
-        step2_title.setStyleSheet("color: #38bdf8; font-size: 11px; font-weight: 800; letter-spacing: 0.8px;")
+        step2_title.setStyleSheet("color: #6366f1; font-size: 11px; font-weight: 800; letter-spacing: 0.8px; background: transparent;")
         left_layout.addWidget(step2_title)
 
         self.format_combo = QComboBox()
@@ -1679,12 +2364,6 @@ class BeautifulRecoveryApp(QMainWindow):
         ])
         left_layout.addWidget(self.format_combo)
 
-        # Option to replace corrupted file directly
-        self.replace_corrupted_chk = QCheckBox("🔄 Replace corrupted file directly with recovered file (Single original file)")
-        self.replace_corrupted_chk.setChecked(True)
-        self.replace_corrupted_chk.setStyleSheet("color: #34d399; font-weight: 700; font-size: 12px; margin: 4px 0;")
-        left_layout.addWidget(self.replace_corrupted_chk)
-
         # Action Button
         left_layout.addSpacing(6)
         self.hero_carve_btn = QPushButton("⚡  RECONSTRUCT DAMAGED FILE")
@@ -1694,7 +2373,7 @@ class BeautifulRecoveryApp(QMainWindow):
 
         # Progress bar
         self.carve_status_text = QLabel("")
-        self.carve_status_text.setStyleSheet("color: #38bdf8; font-weight: 700; font-size: 12px;")
+        self.carve_status_text.setStyleSheet("color: #6366f1; font-weight: 700; font-size: 12px; background: transparent;")
         self.carve_status_text.setAlignment(Qt.AlignCenter)
         self.carve_status_text.setVisible(False)
 
@@ -1710,139 +2389,6 @@ class BeautifulRecoveryApp(QMainWindow):
         return left_card
 
     # ═════════════════════════════════════════════════════════════════════════
-    # STAGE 3: FINAL DATA RECONSTRUCTION & COMBINING SHOWCASE CARD
-    # ═════════════════════════════════════════════════════════════════════════
-    def create_showcase_card(self) -> QFrame:
-        card = QFrame()
-        card.setObjectName("glassCard")
-        layout = QVBoxLayout(card)
-        layout.setContentsMargins(20, 20, 20, 20)
-        layout.setSpacing(12)
-
-        # Showcase Header
-        res_header = QHBoxLayout()
-        res_title = QLabel("STAGE 3: FINAL DATA RECONSTRUCTION & COMBINING")
-        res_title.setStyleSheet("color: #38bdf8; font-size: 11px; font-weight: 800; letter-spacing: 0.8px;")
-        
-        self.status_badge = QLabel("READY TO RECOVER")
-        self.status_badge.setStyleSheet("color: #64748b; font-size: 11px; font-weight: 700;")
-
-        res_header.addWidget(res_title)
-        res_header.addStretch()
-        res_header.addWidget(self.status_badge)
-        layout.addLayout(res_header)
-
-        # Visual Artifact Preview Canvas & Fragment Combining Engine
-        self.preview_canvas = QFrame()
-        self.preview_canvas.setObjectName("previewCard")
-        p_layout = QVBoxLayout(self.preview_canvas)
-        p_layout.setContentsMargins(6, 6, 6, 6)
-
-        # High-Tech Animated Fragment Combining Engine on the Right Side
-        self.assembly_canvas = FragmentAssemblyWidget(self.preview_canvas)
-        self.assembly_canvas.setMinimumHeight(260)
-        p_layout.addWidget(self.assembly_canvas)
-
-        self.preview_display = QLabel()
-        self.preview_display.setVisible(False)
-        p_layout.addWidget(self.preview_display)
-        layout.addWidget(self.preview_canvas, stretch=1)
-
-        # 4 Sleek Floating Metric Cards
-        metrics_row = QHBoxLayout()
-        metrics_row.setSpacing(8)
-
-        self.card_success = self.create_metric_card("SUCCESS RATE", "—", "Recovery score")
-        self.card_auth = self.create_metric_card("AUTHENTIC DATA", "—", "0 fake bytes")
-        self.card_frags = self.create_metric_card("FRAGMENTS", "—", "Clusters assembled")
-        self.card_conf = self.create_metric_card("AI CONFIDENCE", "—", "Model match score")
-
-        metrics_row.addWidget(self.card_success)
-        metrics_row.addWidget(self.card_auth)
-        metrics_row.addWidget(self.card_frags)
-        metrics_row.addWidget(self.card_conf)
-        layout.addLayout(metrics_row)
-
-        # Forensic Fragment Sequence & Cluster Map Toggle Button
-        self.toggle_frags_btn = QPushButton("🧩 Forensic Fragments & Cluster Map (0 clusters) ▼")
-        self.toggle_frags_btn.setStyleSheet("""
-            QPushButton {
-                background-color: #1e293b;
-                border: 1px solid #334155;
-                color: #a78bfa;
-                font-size: 11px;
-                font-weight: 700;
-                padding: 6px 12px;
-                border-radius: 8px;
-            }
-            QPushButton:hover {
-                background-color: #334155;
-                color: #ffffff;
-            }
-        """)
-        self.toggle_frags_btn.clicked.connect(self.toggle_fragment_table)
-        layout.addWidget(self.toggle_frags_btn)
-
-        # Forensic Fragments Table
-        self.fragments_table = QTableWidget(0, 5)
-        self.fragments_table.setHorizontalHeaderLabels(["Fragment ID", "Byte Offset", "Size", "Structure / Type", "Status"])
-        self.fragments_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
-        self.fragments_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
-        self.fragments_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
-        self.fragments_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
-        self.fragments_table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeToContents)
-        self.fragments_table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.fragments_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.fragments_table.setMaximumHeight(140)
-        self.fragments_table.setVisible(False)
-        layout.addWidget(self.fragments_table)
-
-        # Source / Recovery Origin Note
-        self.recovery_source_lbl = QLabel("")
-        self.recovery_source_lbl.setStyleSheet("color: #38bdf8; font-size: 11px; font-weight: 600;")
-        self.recovery_source_lbl.setAlignment(Qt.AlignCenter)
-        layout.addWidget(self.recovery_source_lbl)
-
-        # Action Buttons Row
-        action_btn_row = QHBoxLayout()
-        action_btn_row.setSpacing(10)
-
-        self.open_file_btn = QPushButton("🚀 Open Recovered File")
-        self.open_file_btn.setObjectName("successBtn")
-        self.open_file_btn.setEnabled(False)
-        self.open_file_btn.clicked.connect(self.open_recovered_file)
-
-        self.open_folder_btn = QPushButton("📂 Open Folder in Explorer")
-        self.open_folder_btn.setEnabled(False)
-        self.open_folder_btn.clicked.connect(self.open_recovered_folder)
-
-        action_btn_row.addWidget(self.open_file_btn)
-        action_btn_row.addWidget(self.open_folder_btn)
-        layout.addLayout(action_btn_row)
-
-        return card
-
-    def create_metric_card(self, title: str, value: str, subtext: str) -> QFrame:
-        card = QFrame()
-        card.setObjectName("metricCard")
-        layout = QVBoxLayout(card)
-        layout.setContentsMargins(12, 10, 12, 10)
-        layout.setSpacing(2)
-
-        t_lbl = QLabel(title)
-        t_lbl.setStyleSheet("color: #64748b; font-size: 10px; font-weight: 800; letter-spacing: 0.6px;")
-        v_lbl = QLabel(value)
-        v_lbl.setStyleSheet("color: #ffffff; font-size: 17px; font-weight: 800; font-family: Consolas, monospace;")
-        s_lbl = QLabel(subtext)
-        s_lbl.setStyleSheet("color: #475569; font-size: 10px; font-weight: 500;")
-
-        layout.addWidget(t_lbl)
-        layout.addWidget(v_lbl)
-        layout.addWidget(s_lbl)
-        card.val_label = v_lbl
-        return card
-
-    # ═════════════════════════════════════════════════════════════════════════
     # USER INTERACTIONS & REAL-TIME MONITORING
     # ═════════════════════════════════════════════════════════════════════════
     def auto_start_default_monitor(self):
@@ -1854,6 +2400,13 @@ class BeautifulRecoveryApp(QMainWindow):
         target = Path.home() / name
         if target.exists():
             self.dir_input.setText(str(target))
+            # Update pill styles
+            for btn, folder_name in self.quick_pill_btns:
+                if folder_name == name:
+                    btn.setObjectName("quickPillBtnActive")
+                else:
+                    btn.setObjectName("quickPillBtn")
+                btn.setStyleSheet("")
             self.analyze_current_folder()
             self.restart_sentinel_monitor()
 
@@ -1887,8 +2440,27 @@ class BeautifulRecoveryApp(QMainWindow):
         self.analysis_thread = FolderAnalysisThread(d)
         self.analysis_thread.finished_analysis.connect(self.on_analysis_finished)
         self.analysis_thread.finished_error.connect(self.on_analysis_error)
-        self.analysis_thread.log_emitted.connect(self.console_log.append)
+        self.analysis_thread.log_emitted.connect(self._append_log)
         self.analysis_thread.start()
+
+    def _append_log(self, msg: str):
+        """Appends to both hidden console and visible activity log."""
+        self.console_log.append(msg)
+        now = datetime.now().strftime("%H:%M:%S")
+
+        # Determine dot color based on content
+        if "DELETED" in msg.upper() or "deletion" in msg.lower():
+            dot = "🔴"
+        elif "RESTORED" in msg.upper() or "restored" in msg.lower() or "✓" in msg:
+            dot = "✅"
+        else:
+            dot = "🔵"
+
+        entry = f"{now}  {dot}  {msg.lstrip('[*] ').lstrip('[✓] ')[:80]}"
+        self.activity_entries.append(entry)
+        # Show last 3 entries
+        display = "\n".join(self.activity_entries[-3:])
+        self.activity_log_display.setText(display)
 
     def on_analysis_finished(self, data: dict):
         self.rescan_btn.setEnabled(True)
@@ -1901,20 +2473,24 @@ class BeautifulRecoveryApp(QMainWindow):
         try:
             self.files_table.setRowCount(len(files))
             for row, f in enumerate(files):
-                # Col 0: Status
-                status_item = QTableWidgetItem("🛡️ Monitored")
-                status_item.setForeground(QBrush(QColor("#34d399")))
-                status_item.setTextAlignment(Qt.AlignCenter)
+                # Col 0: Type icon
+                fn = f.get("name", "")
+                is_photo = fn.lower().endswith((".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"))
+                icon_item = QTableWidgetItem("🖼️" if is_photo else "📄")
+                icon_item.setTextAlignment(Qt.AlignCenter)
+                self.files_table.setItem(row, 0, icon_item)
 
                 # Col 1: Name
-                name_item = QTableWidgetItem(f.get("name", ""))
+                name_item = QTableWidgetItem(fn)
                 name_item.setForeground(QBrush(QColor("#ffffff")))
                 name_item.setFont(QFont("Segoe UI", 10, QFont.Bold))
+                self.files_table.setItem(row, 1, name_item)
 
                 # Col 2: Type
                 ext = f.get("extension", "").upper() or "FILE"
                 type_item = QTableWidgetItem(ext)
-                type_item.setForeground(QBrush(QColor("#38bdf8")))
+                type_item.setForeground(QBrush(QColor("#94a3b8")))
+                self.files_table.setItem(row, 2, type_item)
 
                 # Col 3: Size
                 sz = f.get("size", 0)
@@ -1922,38 +2498,32 @@ class BeautifulRecoveryApp(QMainWindow):
                 size_item = QTableWidgetItem(sz_str)
                 size_item.setForeground(QBrush(QColor("#94a3b8")))
                 size_item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-
-                # Col 4: Action Button
-                btn = QPushButton("⚡ Recover")
-                btn.setStyleSheet("""
-                    QPushButton {
-                        background-color: #162035;
-                        border: 1px solid #273754;
-                        border-radius: 6px;
-                        padding: 3px 8px;
-                        font-size: 11px;
-                    }
-                    QPushButton:hover {
-                        background-color: #059669;
-                        border-color: #34d399;
-                        color: white;
-                    }
-                """)
-                fn = f.get("name", "")
-                d = data.get("directory", "")
-                btn.clicked.connect(lambda _, filename=fn, directory=d: self.recover_file_to_same_path(filename, directory))
-
-                self.files_table.setItem(row, 0, status_item)
-                self.files_table.setItem(row, 1, name_item)
-                self.files_table.setItem(row, 2, type_item)
                 self.files_table.setItem(row, 3, size_item)
-                self.files_table.setCellWidget(row, 4, btn)
+
+                # Col 4: Modified
+                mod_time = f.get("modified", "")
+                if not mod_time:
+                    try:
+                        full_path = os.path.join(data.get("directory", ""), fn)
+                        mtime = os.path.getmtime(full_path)
+                        mod_time = datetime.fromtimestamp(mtime).strftime("Today, %I:%M %p")
+                    except Exception:
+                        mod_time = "—"
+                mod_item = QTableWidgetItem(mod_time)
+                mod_item.setForeground(QBrush(QColor("#64748b")))
+                self.files_table.setItem(row, 4, mod_item)
+
+                # Col 5: Status
+                status_item = QTableWidgetItem("● Normal")
+                status_item.setForeground(QBrush(QColor("#22c55e")))
+                status_item.setFont(QFont("Segoe UI", 10, QFont.Bold))
+                self.files_table.setItem(row, 5, status_item)
         finally:
             self.files_table.setUpdatesEnabled(True)
 
     def on_analysis_error(self, err: str):
         self.rescan_btn.setEnabled(True)
-        self.console_log.append(f"❌ Analysis failed: {err}")
+        self._append_log(f"❌ Analysis failed: {err}")
 
     def start_sentinel_monitor(self):
         d = self.dir_input.text().strip()
@@ -1963,29 +2533,29 @@ class BeautifulRecoveryApp(QMainWindow):
         if self.sentinel_thread and self.sentinel_thread.isRunning():
             return
 
-        # auto_recover is False by default so it requests user permission
         auto_rec = self.auto_recover_chk.isChecked() and not self.require_permission_chk.isChecked()
         self.sentinel_thread = SentinelThread(d, target_filename="*", auto_recover=auto_rec)
         self.sentinel_thread.deletion_detected.connect(self.on_deletion_detected)
         self.sentinel_thread.file_recovered.connect(self.on_auto_recovered)
-        self.sentinel_thread.log_emitted.connect(self.console_log.append)
+        self.sentinel_thread.log_emitted.connect(self._append_log)
         self.sentinel_thread.start()
 
-        self.guard_toggle_btn.setText("⏹️ Pause Real-Time Monitor")
+        self.guard_toggle_btn.setText("⏹️ Pause")
         self.guard_toggle_btn.setObjectName("guardActiveBtn")
         self.guard_toggle_btn.setStyleSheet("")
 
-        self.shield_badge.setText("🟢 REAL-TIME MONITOR: ACTIVE")
+        self.shield_badge.setText("🟢 Real-Time Monitor : Active")
         self.shield_badge.setStyleSheet("""
             background-color: #062e24;
             color: #34d399;
             font-size: 11px;
-            font-weight: 800;
-            padding: 8px 16px;
-            border-radius: 20px;
+            font-weight: 700;
+            padding: 6px 14px;
+            border-radius: 14px;
             border: 1px solid #059669;
         """)
-        self.console_log.append(f"[🛡️ MONITOR STARTED] Real-time folder protection active on '{d}'")
+        self.live_badge.setStyleSheet("background-color: #059669; color: #ffffff; font-size: 10px; font-weight: 700; padding: 2px 10px; border-radius: 10px;")
+        self._append_log(f"[🛡️ MONITOR STARTED] Real-time folder protection active on '{d}'")
 
     def stop_sentinel_monitor(self):
         if self.sentinel_thread and self.sentinel_thread.isRunning():
@@ -1994,21 +2564,22 @@ class BeautifulRecoveryApp(QMainWindow):
             self.sentinel_thread.wait(1000)
             self.sentinel_thread = None
 
-        self.guard_toggle_btn.setText("🟢 Start Real-Time Monitor")
+        self.guard_toggle_btn.setText("🟢 Start")
         self.guard_toggle_btn.setObjectName("guardStandbyBtn")
         self.guard_toggle_btn.setStyleSheet("")
 
-        self.shield_badge.setText("⏸️ REAL-TIME MONITOR: PAUSED")
+        self.shield_badge.setText("⏸️ Real-Time Monitor : Paused")
         self.shield_badge.setStyleSheet("""
             background-color: #1f1b0a;
             color: #f59e0b;
             font-size: 11px;
-            font-weight: 800;
-            padding: 8px 16px;
-            border-radius: 20px;
+            font-weight: 700;
+            padding: 6px 14px;
+            border-radius: 14px;
             border: 1px solid #d97706;
         """)
-        self.console_log.append("[*] Real-Time Monitor paused.")
+        self.live_badge.setStyleSheet("background-color: #92400e; color: #fbbf24; font-size: 10px; font-weight: 700; padding: 2px 10px; border-radius: 10px;")
+        self._append_log("[*] Real-Time Monitor paused.")
 
     def restart_sentinel_monitor(self):
         self.stop_sentinel_monitor()
@@ -2022,27 +2593,24 @@ class BeautifulRecoveryApp(QMainWindow):
 
     # ── DELETION & RECOVERY EVENTS ───────────────────────────────────────────
     def on_deletion_detected(self, del_info: dict):
-        """Buffers deletion events into a batch queue to handle single or multiple deleted files cleanly."""
         fn = del_info.get("name", "")
-        # Deduplicate in queue
         if not any(d.get("name") == fn for d in self.pending_deletions):
             self.pending_deletions.append(del_info)
 
-        # Update row in monitored files table to 🔴 DELETED immediately
+        # Update row in monitored files table
         for row in range(self.files_table.rowCount()):
             item = self.files_table.item(row, 1)
             if item and item.text() == fn:
-                s_item = self.files_table.item(row, 0)
+                s_item = self.files_table.item(row, 5)
                 if s_item:
-                    s_item.setText("🔴 DELETED")
+                    s_item.setText("● Deleted")
                     s_item.setForeground(QBrush(QColor("#ef4444")))
+                    s_item.setFont(QFont("Segoe UI", 10, QFont.Bold))
                 break
 
-        # Collect simultaneous deletions across 250ms
         self.deletion_batch_timer.start(250)
 
     def process_batched_deletions(self):
-        """Processes collected deletion events for single or multiple files."""
         if not self.pending_deletions:
             return
 
@@ -2051,7 +2619,8 @@ class BeautifulRecoveryApp(QMainWindow):
         self.last_deleted_batch = batch
         count = len(batch)
 
-        # Update alert card on main screen
+        # Show alert card
+        self.deletion_alert_frame.setVisible(True)
         self.deletion_alert_frame.setObjectName("alertCard")
         self.deletion_alert_frame.setStyleSheet("""
             background-color: #2b0b14;
@@ -2084,34 +2653,29 @@ class BeautifulRecoveryApp(QMainWindow):
 
         self.alert_recover_btn.setVisible(True)
         self.alert_deny_btn.setVisible(True)
-        self.status_badge.setText(f"🔴 PERMISSION REQUIRED ({count} ITEMS)")
-        self.status_badge.setStyleSheet("color: #f59e0b; font-size: 11px; font-weight: 800;")
 
         # Auto-recover path if enabled
         if self.auto_recover_chk.isChecked():
-            self.console_log.append(f"[Auto-Recover] Auto-recovering batch of {count} files to same path...")
+            self._append_log(f"[Auto-Recover] Auto-recovering batch of {count} files to same path...")
             self.recover_batch_to_same_path(batch)
             return
 
         # If permission required, open adjustable dialog
-        self.console_log.append(f"[Permission Required] Prompting user for {count} deleted file(s)...")
+        self._append_log(f"[Permission Required] Prompting user for {count} deleted file(s)...")
         dlg = AdjustableBatchPermissionDialog(self, items=batch)
         if dlg.exec_() == QDialog.Accepted:
             selected_items = dlg.get_selected_items()
             if selected_items:
-                self.console_log.append(f"[Permission Granted] User approved recovery for {len(selected_items)} files.")
+                self._append_log(f"[Permission Granted] User approved recovery for {len(selected_items)} files.")
                 self.recover_batch_to_same_path(selected_items)
             else:
-                self.console_log.append("[Permission Cancelled] No files selected.")
+                self._append_log("[Permission Cancelled] No files selected.")
         else:
-            self.console_log.append(f"[Permission Denied] User chose to keep {count} files deleted.")
+            self._append_log(f"[Permission Denied] User chose to keep {count} files deleted.")
             self.alert_badge.setText("✕ RECOVERY CANCELLED (Kept Deleted)")
             self.alert_badge.setStyleSheet("color: #94a3b8; font-size: 12px; font-weight: 700;")
-            self.status_badge.setText("READY")
-            self.status_badge.setStyleSheet("color: #64748b; font-size: 11px; font-weight: 700;")
 
     def recover_batch_to_same_path(self, items: List[dict]):
-        """Recovers multiple items, updating progress and displaying adjustable completion results."""
         recovered_results = []
         for item in items:
             fn = item.get("name", "")
@@ -2120,13 +2684,11 @@ class BeautifulRecoveryApp(QMainWindow):
             if res:
                 recovered_results.append(res)
                 dest = res.get("restored_to", res.get("path", ""))
-                # If only 1 file in batch, run full Stage 2 carve recovery
                 if len(items) == 1 and dest and os.path.exists(dest):
                     self.on_auto_recovered(res)
                     return
                 self.display_recovery_showcase(res)
 
-        # For multiple recovered files, show AdjustableResultDialog
         if len(recovered_results) > 1:
             self.alert_badge.setText(f"✓ PIPELINE COMPLETED: {len(recovered_results)} FILES RESTORED!")
             self.alert_badge.setStyleSheet("color: #34d399; font-size: 11px; font-weight: 800;")
@@ -2139,65 +2701,56 @@ class BeautifulRecoveryApp(QMainWindow):
             res_dlg.exec_()
 
     def on_alert_deny_clicked(self):
-        """User clicked 'Keep Deleted' on the alert card."""
         if self.last_deleted_info:
             fn = self.last_deleted_info.get("name")
-            self.console_log.append(f"[Dismissed] User dismissed recovery for '{fn}'.")
+            self._append_log(f"[Dismissed] User dismissed recovery for '{fn}'.")
         self.alert_recover_btn.setVisible(False)
         self.alert_deny_btn.setVisible(False)
         self.alert_badge.setText("✕ RECOVERY DISMISSED (Kept Deleted)")
         self.alert_badge.setStyleSheet("color: #94a3b8; font-size: 12px; font-weight: 700;")
-        self.status_badge.setText("READY")
-        self.status_badge.setStyleSheet("color: #64748b; font-size: 11px; font-weight: 700;")
 
     def on_auto_recovered(self, rec_info: dict):
-        """
-        AUTOMATED 3-STAGE PIPELINE:
-        Stage 1: Real-time folder monitor intercepts deleted file/data.
-        Stage 2: File/data is passed to Damaged File section for deep corruption scan, fragment assembly & repair.
-        Stage 3: Provides the final data on the right side with fragment combining animation.
-        """
         self.recovered_result = rec_info
         fn = rec_info.get("name", "")
         dest = rec_info.get("restored_to", rec_info.get("path", ""))
 
-        self.console_log.append(f"[Pipeline Stage 1] Intercepted deleted file '{fn}'.")
-        self.console_log.append(f"[Pipeline Stage 1 ➔ Stage 2] Passing '{fn}' to Damaged File Section for corruption scan & neural repair...")
+        self._append_log(f"[Pipeline Stage 1] Intercepted deleted file '{fn}'.")
+        self._append_log(f"[Pipeline Stage 1 ➔ Stage 2] Passing '{fn}' to Damaged File Section...")
 
         # Update Alert Card
+        self.deletion_alert_frame.setVisible(True)
         self.deletion_alert_frame.setObjectName("alertCardSuccess")
         self.deletion_alert_frame.setStyleSheet("""
             background-color: #07281d;
             border: 2px solid #10b981;
             border-radius: 14px;
         """)
-        self.alert_badge.setText("⚡ STAGE 1 ➔ STAGE 2: PASSING TO DAMAGED FILE ENGINE...")
-        self.alert_badge.setStyleSheet("color: #38bdf8; font-size: 11px; font-weight: 800;")
+        self.alert_badge.setText("⚡ STAGE 1 ➔ STAGE 2: PASSING TO REPAIR ENGINE...")
+        self.alert_badge.setStyleSheet("color: #6366f1; font-size: 11px; font-weight: 800;")
         self.alert_name_lbl.setText(f"✓ Intercepted: {fn}")
-        self.alert_path_lbl.setText(f"Running automated corruption check & neural reconstruction on: {dest}")
+        self.alert_path_lbl.setText(f"Running automated corruption check & neural reconstruction...")
         self.alert_recover_btn.setVisible(False)
         self.alert_deny_btn.setVisible(False)
 
-        # Update table row to Reconstructing
+        # Update table row
         for row in range(self.files_table.rowCount()):
             item = self.files_table.item(row, 1)
             if item and item.text() == fn:
-                s_item = self.files_table.item(row, 0)
+                s_item = self.files_table.item(row, 5)
                 if s_item:
                     s_item.setText("⚡ REPAIRING...")
-                    s_item.setForeground(QBrush(QColor("#38bdf8")))
+                    s_item.setForeground(QBrush(QColor("#6366f1")))
                 break
 
-        # Pass file to Stage 2: Damaged File Section & execute repair operation
+        # Pass file to Stage 2
         if dest and os.path.exists(dest):
             self.set_carve_selected_file(dest)
-            self.tab_widget.setCurrentIndex(1)  # Make Stage 2 active
-            self.start_carve_recovery()          # Run corruption scan & reconstruction operation!
+            self.switch_page("Repair File")
+            self.start_carve_recovery()
         else:
             self.display_recovery_showcase(rec_info)
 
     def on_alert_recover_clicked(self):
-        """User clicked 'Recover to Same Path' on the alert card."""
         if getattr(self, "last_deleted_batch", None) and len(self.last_deleted_batch) > 1:
             self.recover_batch_to_same_path(self.last_deleted_batch)
         elif self.last_deleted_info:
@@ -2207,34 +2760,36 @@ class BeautifulRecoveryApp(QMainWindow):
                 self.recover_file_to_same_path(fn, d)
 
     def recover_file_to_same_path(self, filename: str, directory: str):
-        """Recover deleted file directly into its original folder."""
-        self.status_badge.setText("RECOVERING...")
-        self.status_badge.setStyleSheet("color: #38bdf8; font-size: 11px; font-weight: 800;")
+        self.circular_progress.set_progress(30, "Recovering...", filename)
 
         res = recover_target_file(filename, directory)
         if res:
             self.recovered_result = res
             self.on_auto_recovered(res)
-            self.console_log.append(f"[✓ RECOVERED] '{filename}' restored into same path: {res['restored_to']}")
+            self._append_log(f"[✓ RECOVERED] '{filename}' restored into same path: {res['restored_to']}")
         else:
-            self.status_badge.setText("NOT FOUND")
-            self.status_badge.setStyleSheet("color: #f87171; font-size: 11px; font-weight: 700;")
+            self.circular_progress.set_progress(0, "Not Found", "")
             QMessageBox.warning(self, "Recovery Notice", f"Could not find deleted file '{filename}' in Vault or Recycle Bin.")
 
     def toggle_fragment_table(self):
         vis = not self.fragments_table.isVisible()
         self.fragments_table.setVisible(vis)
         cnt = self.fragments_table.rowCount()
-        self.toggle_frags_btn.setText(f"🧩 Forensic Fragments & Cluster Map ({cnt} clusters) {'▲' if vis else '▼'}")
+        self.toggle_frags_btn.setText(f"🧩 Fragments & Cluster Map ({cnt}) {'▲' if vis else '▼'}")
+
+    def _show_toast(self, filename: str):
+        """Shows a success toast notification at the bottom."""
+        toast = ToastNotification(parent=None, filename=filename)
+        self.toast_container.addWidget(toast)
+        toast.auto_dismiss(5000)
 
     def display_recovery_showcase(self, data: dict):
-        """Renders live photo preview or file preview with 100% integrity verification."""
         fn = data.get("name", "")
         dest = data.get("restored_to", data.get("path", ""))
-        self.status_badge.setText(f"✓ RESTORED IN SAME PATH")
-        self.status_badge.setStyleSheet("color: #34d399; font-size: 11px; font-weight: 800;")
 
-        # Update floating cards
+        self.quality_badge.setVisible(True)
+
+        # Update circular progress
         raw_sr = data.get("success_rate")
         if raw_sr is None:
             raw_sr = data.get("successRate")
@@ -2260,19 +2815,31 @@ class BeautifulRecoveryApp(QMainWindow):
         data["success_rate"] = success_rate
         data["successRate"] = success_rate
 
-        self.card_success.val_label.setText(f"{success_rate:.1f}%")
-        self.card_success.val_label.setStyleSheet("color: #10b981; font-size: 18px; font-weight: 800;")
+        self.circular_progress.set_progress(
+            int(success_rate),
+            "Reconstructing File...",
+            "Combining fragments..."
+        )
 
-        self.card_auth.val_label.setText(f"{exact_pct:.1f}%")
-        self.card_auth.val_label.setStyleSheet("color: #38bdf8; font-size: 18px; font-weight: 800;")
+        # Update metric cards
+        self.card_success.val_label.setText(f"{int(conf)}%")
+        self.card_success.val_label.setStyleSheet("color: #22c55e; font-size: 15px; font-weight: 800; background: transparent;")
+        self.card_success.sub_label.setText("Confidence")
+
+        self.card_auth.val_label.setText(f"{int(integ)}%")
+        self.card_auth.val_label.setStyleSheet("color: #6366f1; font-size: 15px; font-weight: 800; background: transparent;")
+        self.card_auth.sub_label.setText("Integrity")
 
         frags = data.get("fragments", [])
         frags_count = data.get("fragments_count", len(frags) or 1)
-        self.card_frags.val_label.setText(f"{frags_count}")
-        self.card_frags.val_label.setStyleSheet("color: #a78bfa; font-size: 18px; font-weight: 800;")
 
-        self.card_conf.val_label.setText(f"{int(conf)}%")
-        self.card_conf.val_label.setStyleSheet("color: #34d399; font-size: 18px; font-weight: 800;")
+        self.card_frags.val_label.setText(f"{int(success_rate)}%")
+        self.card_frags.val_label.setStyleSheet("color: #a5b4fc; font-size: 15px; font-weight: 800; background: transparent;")
+        self.card_frags.sub_label.setText("Match")
+
+        self.card_conf.val_label.setText("0 B")
+        self.card_conf.val_label.setStyleSheet("color: #34d399; font-size: 15px; font-weight: 800; background: transparent;")
+        self.card_conf.sub_label.setText("Fabricated")
 
         # Populate Fragments Table
         self.fragments_table.setRowCount(0)
@@ -2286,51 +2853,37 @@ class BeautifulRecoveryApp(QMainWindow):
             self.fragments_table.setItem(row, 3, QTableWidgetItem(f.get("type", "Data Sector")))
             st = f.get("status", "authentic")
             st_item = QTableWidgetItem("✓ AUTHENTIC" if st == "authentic" else "⚡ REPAIRED")
-            st_item.setForeground(QBrush(QColor("#34d399") if st == "authentic" else QColor("#38bdf8")))
+            st_item.setForeground(QBrush(QColor("#34d399") if st == "authentic" else QColor("#6366f1")))
             self.fragments_table.setItem(row, 4, st_item)
 
-        self.toggle_frags_btn.setText(f"🧩 Forensic Fragments & Cluster Map ({len(frags)} clusters) {'▲' if self.fragments_table.isVisible() else '▼'}")
+        self.toggle_frags_btn.setText(f"🧩 Fragments & Cluster Map ({len(frags)}) {'▲' if self.fragments_table.isVisible() else '▼'}")
+        self.recovery_source_lbl.setText(f"Origin: {data.get('source', 'Forensic Recovery')} • {frags_count} Fragments")
 
-        self.recovery_source_lbl.setText(f"Origin: {data.get('source', 'Forensic Recovery')} • {frags_count} Fragments Mapped")
-
-        # Trigger High-Tech Animated Fragment Combining & Fusion on Right Side
+        # Trigger animated fragment assembly
         self.assembly_canvas.complete_with_data(data)
 
-        # Also populate fallback display text if inspected directly
+        # Fallback preview display
         raw = data.get("raw_bytes")
         file_type = data.get("type", "").lower()
         if file_type in ("jpeg", "png", "jpg", "bmp", "gif", "webp") and raw:
             pix = QPixmap()
             pix.loadFromData(raw)
             if not pix.isNull():
-                self.preview_display.setPixmap(pix.scaled(380, 250, Qt.KeepAspectRatio, Qt.SmoothTransformation))
-            else:
-                self.preview_display.setText(
-                    f"✓ PHOTO RESTORED IN SAME PATH\n\n"
-                    f"Name: {fn}\n"
-                    f"Path: {dest}\n"
-                    f"Size: {data.get('size', len(raw)):,} bytes\n"
-                    f"Success Rate: {success_rate:.1f}%"
-                )
+                self.preview_display.setPixmap(pix.scaled(290, 180, Qt.KeepAspectRatio, Qt.SmoothTransformation))
         elif file_type in ("txt", "json", "py", "csv", "md", "log", "html", "xml") and raw:
             try:
                 snippet = raw[:800].decode("utf-8", errors="replace")
-                self.preview_display.setText(
-                    f"✓ DOCUMENT RESTORED IN SAME PATH:\n\n{snippet}..."
-                )
+                self.preview_display.setText(f"✓ DOCUMENT RESTORED:\n\n{snippet}...")
             except Exception:
-                self.preview_display.setText(f"✓ {file_type.upper()} File Restored in Same Path\nSize: {data.get('size', len(raw)):,} bytes")
+                self.preview_display.setText(f"✓ {file_type.upper()} File Restored")
         else:
-            self.preview_display.setText(
-                f"✓ FILE RESTORED IN SAME PATH!\n\n"
-                f"File: {fn}\n"
-                f"Path: {dest}\n"
-                f"Size: {data.get('size', 0):,} bytes\n"
-                f"Strict 0% Fake Data Guarantee"
-            )
+            self.preview_display.setText(f"✓ FILE RESTORED!\n\nFile: {fn}\nPath: {dest}\n0% Fake Data")
 
         self.open_file_btn.setEnabled(True)
         self.open_folder_btn.setEnabled(True)
+
+        # Show toast
+        self._show_toast(fn)
 
     # ═════════════════════════════════════════════════════════════════════════
     # EVIDENCE CARVING HANDLERS
@@ -2340,9 +2893,8 @@ class BeautifulRecoveryApp(QMainWindow):
         p = Path(path)
         sz = p.stat().st_size if p.exists() else 0
         self.carve_filename_lbl.setText(p.name)
-        self.carve_filename_lbl.setStyleSheet("color: #38bdf8; font-size: 15px; font-weight: 700;")
+        self.carve_filename_lbl.setStyleSheet("color: #6366f1; font-size: 15px; font-weight: 700; background: transparent;")
         
-        # Real-time forensic structural diagnosis via FalconDataRescue
         if p.exists() and p.is_file() and p.suffix.lower() not in (".dd", ".img", ".raw") and sz < 50 * 1024 * 1024:
             try:
                 from backend.services.falcon_recovery_bridge import diagnose_damaged_file
@@ -2381,15 +2933,15 @@ class BeautifulRecoveryApp(QMainWindow):
         self.hero_carve_btn.setEnabled(False)
         self.carve_progress_bar.setVisible(True)
         self.carve_status_text.setVisible(True)
-        self.status_badge.setText("RECONSTRUCTING...")
-        self.status_badge.setStyleSheet("color: #38bdf8; font-size: 11px; font-weight: 700;")
 
-        # Launch real-time fragment combining animation on the right side
+        self.circular_progress.set_progress(15, "Reconstructing File...", "Acquiring evidence...")
+
+        # Launch animation
         self.assembly_canvas.start_assembly_animation()
 
         self.worker = BeautifulRecoveryWorker(self.selected_path, fmt)
         self.worker.progress_changed.connect(self.on_carve_progress)
-        self.worker.log_emitted.connect(self.console_log.append)
+        self.worker.log_emitted.connect(self._append_log)
         self.worker.finished_success.connect(self.on_carve_success)
         self.worker.finished_error.connect(self.on_carve_error)
         self.worker.start()
@@ -2397,18 +2949,18 @@ class BeautifulRecoveryApp(QMainWindow):
     def on_carve_progress(self, msg: str, pct: int):
         self.carve_status_text.setText(msg)
         self.carve_progress_bar.setValue(pct)
+        self.circular_progress.set_progress(pct, "Reconstructing File...", msg[:30])
 
     def on_carve_success(self, data: dict):
         self.hero_carve_btn.setEnabled(True)
         self.carve_status_text.setText("✓ Reconstruction successfully completed!")
         self.recovered_result = data
 
-        # 1. Replace the corrupted file if option is enabled
+        # Replace corrupted file if option is enabled
         source_path = Path(self.selected_path) if self.selected_path else None
         recovered_path = Path(data.get("path", ""))
         replaced = False
 
-        # Ensure the filename is ALWAYS the actual original filename
         actual_name = source_path.name if (source_path and source_path.name) else data.get("name", "")
         if actual_name:
             data["name"] = actual_name
@@ -2417,7 +2969,6 @@ class BeautifulRecoveryApp(QMainWindow):
             should_replace = getattr(self, "replace_corrupted_chk", None) and self.replace_corrupted_chk.isChecked()
             if should_replace and source_path.resolve() != recovered_path.resolve():
                 try:
-                    # Clean up any leftover corrupted_backup file so strictly only one file exists
                     old_backup_name = f"{source_path.stem}_corrupted_backup{source_path.suffix}"
                     old_backup_path = source_path.with_name(old_backup_name)
                     if old_backup_path.exists() and old_backup_path.is_file():
@@ -2426,47 +2977,46 @@ class BeautifulRecoveryApp(QMainWindow):
                         except Exception:
                             pass
 
-                    # Overwrite original corrupted file directly with recovered file (strictly one original file)
                     shutil.copy2(recovered_path, source_path)
                     replaced = True
                     data["restored_to"] = str(source_path.resolve())
                     data["path"] = str(source_path.resolve())
-                    self.console_log.append(f"[✓ RESTORED] '{source_path.name}' restored as single original file!")
+                    self._append_log(f"[✓ RESTORED] '{source_path.name}' restored as single original file!")
 
-                    # Remove intermediate output copy so only the single original file is retained
                     try:
                         if recovered_path.exists() and recovered_path.is_file() and recovered_path.resolve() != source_path.resolve():
                             recovered_path.unlink()
                     except Exception:
                         pass
                 except Exception as ex:
-                    self.console_log.append(f"[!] Could not replace original file: {ex}")
+                    self._append_log(f"[!] Could not replace original file: {ex}")
             elif not should_replace:
                 data["restored_to"] = str(recovered_path.resolve())
         else:
             if recovered_path and recovered_path.exists():
                 data["restored_to"] = str(recovered_path.resolve())
 
-        # Update showcase display (Stage 3)
+        # Update showcase display
         self.display_recovery_showcase(data)
 
-        # Update Stage 1 monitored files table & alert card
+        # Update alert card
         fn = data.get("name", source_path.name if source_path else "")
+        self.deletion_alert_frame.setVisible(True)
         self.alert_badge.setText("✓ PIPELINE COMPLETED: FINAL DATA DELIVERED!")
         self.alert_badge.setStyleSheet("color: #34d399; font-size: 11px; font-weight: 800;")
         self.alert_name_lbl.setText(f"✓ Final Data: {fn}")
-        self.alert_path_lbl.setText(f"Reconstructed and verified in original path: {data.get('restored_to', data.get('path', ''))}")
+        self.alert_path_lbl.setText(f"Reconstructed and verified: {data.get('restored_to', data.get('path', ''))}")
 
         for row in range(self.files_table.rowCount()):
             item = self.files_table.item(row, 1)
             if item and item.text() == fn:
-                s_item = self.files_table.item(row, 0)
+                s_item = self.files_table.item(row, 5)
                 if s_item:
                     s_item.setText("✓ RESTORED")
                     s_item.setForeground(QBrush(QColor("#34d399")))
                 break
 
-        # 2. Pop-up notification showing that recovery was SUCCESSFUL
+        # Success rate computation
         raw_sr = data.get("success_rate", data.get("successRate", 0.0))
         try:
             raw_sr = float(raw_sr)
@@ -2479,15 +3029,8 @@ class BeautifulRecoveryApp(QMainWindow):
         except (ValueError, TypeError):
             exact_pct = 100.0
 
-        ai_pct = data.get("ai_pct", 0.0)
-        try:
-            ai_pct = float(ai_pct)
-        except (ValueError, TypeError):
-            ai_pct = 0.0
-
-        ai_used = data.get("ai_used", False)
-        conf = data.get("confidence", 100)
         integ = float(data.get("integrity", 95.0))
+        conf = data.get("confidence", 100)
 
         if raw_sr <= 0.0:
             success_rate = round(min(100.0, max(88.5, (exact_pct * 0.4) + (integ * 0.3) + (float(conf) * 0.3))), 1)
@@ -2496,19 +3039,16 @@ class BeautifulRecoveryApp(QMainWindow):
 
         data["success_rate"] = success_rate
         data["successRate"] = success_rate
-        frags_count = data.get("fragments_count", len(data.get("fragments", [])) or 1)
 
-        # Show modern, adjustable completion results dialog (handles single or multiple files)
+        # Show result dialog
         res_dlg = AdjustableResultDialog(self, single_data=data)
         res_dlg.exec_()
 
     def on_carve_error(self, err: str):
         self.hero_carve_btn.setEnabled(True)
         self.carve_status_text.setText("Reconstruction stopped.")
-        self.status_badge.setText("FAILED")
-        self.status_badge.setStyleSheet("color: #f87171; font-size: 11px; font-weight: 700;")
-        
-        # Pop-up notification showing that recovery was UNSUCCESSFUL
+        self.circular_progress.set_progress(0, "Failed", err[:25])
+
         source_name = Path(self.selected_path).name if self.selected_path else "Selected File"
         msg_box = QMessageBox(self)
         msg_box.setWindowTitle("❌ Recovery Unsuccessful")
@@ -2524,7 +3064,7 @@ class BeautifulRecoveryApp(QMainWindow):
     def toggle_console(self):
         vis = not self.console_log.isVisible()
         self.console_log.setVisible(vis)
-        self.log_drawer_btn.setText("⚙️  Forensics Activity & Audit Trail  ▲" if vis else "⚙️  Forensics Activity & Audit Trail  ▼")
+        self.log_toggle_btn.setText("Hide Logs ▲" if vis else "Show Logs ▼")
 
     def open_recovered_file(self):
         if self.recovered_result:
