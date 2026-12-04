@@ -41,6 +41,17 @@ def _now_clock() -> str:
     return datetime.now().strftime("%H:%M:%S")
 
 
+def _strip_bytes(obj: Any) -> Any:
+    """Recursively remove raw bytes/bytearray values so FastAPI JSON encoding never fails."""
+    if isinstance(obj, (bytes, bytearray)):
+        return f"<{len(obj)} bytes>"
+    if isinstance(obj, dict):
+        return {k: _strip_bytes(v) for k, v in obj.items() if not isinstance(v, (bytes, bytearray))}
+    if isinstance(obj, list):
+        return [_strip_bytes(v) for v in obj]
+    return obj
+
+
 def push_system_log(level: str, message: str):
     global _LOG_SEQ
     with _LOG_LOCK:
@@ -411,7 +422,7 @@ def run_real_scan(req: ScanRequest):
         "NEURAL",
         f"Scan complete: {data.get('total_files', 0)} file(s) ({data.get('total_size_mb', 0)} MB) indexed"
     )
-    return {"status": "ok", "scan": data}
+    return {"status": "ok", "scan": _strip_bytes(data)}
 
 
 class SentinelToggleRequest(BaseModel):
@@ -528,8 +539,7 @@ def restore_from_vault(req: RestoreRequest):
 
     _RECOVERED_COUNT += 1
     push_system_log("NEURAL", f"Restored '{req.name}' -> {res.get('restored_to', req.directory)}")
-    safe_res = {k: v for k, v in res.items() if not isinstance(v, (bytes, bytearray))}
-    return {"status": "restored", "result": safe_res}
+    return {"status": "restored", "result": _strip_bytes(res)}
 
 
 class DismissDeletionRequest(BaseModel):
@@ -662,7 +672,7 @@ def run_real_repair(req: RepairRequest):
     status = report.get("status", "UNKNOWN")
     conf = float(report.get("confidence", 95.0))
     push_system_log("NEURAL", f"Falcon repair on {p.name}: {status} (confidence {conf:.1f}%, 0 B fabricated)")
-    return {"status": status, "confidence": conf, "size": len(repaired_bytes), "report": report}
+    return {"status": status, "confidence": conf, "size": len(repaired_bytes), "report": _strip_bytes(report)}
 
 
 @router.get("/evidence")
