@@ -539,6 +539,48 @@ def delete_from_vault(req: DeleteVaultRequest):
     return {"status": "deleted", "name": req.name}
 
 
+class DeleteVaultBatchRequest(BaseModel):
+    items: List[DeleteVaultRequest]
+
+
+@router.post("/vault/delete-batch")
+def delete_batch_from_vault(req: DeleteVaultBatchRequest):
+    if not req.items:
+        return {"status": "ok", "deletedCount": 0}
+
+    idx = FolderVault.load_index()
+    vault_root = (settings.workspace_dir / "vault").resolve()
+    deleted_count = 0
+
+    for item in req.items:
+        target_full = os.path.normpath(os.path.join(item.directory, item.name))
+        matched_key = None
+        for k, entry in idx.items():
+            if (item.id and k == item.id) or os.path.normpath(k) == target_full or (
+                entry.get("name") == item.name
+                and os.path.normpath(entry.get("directory", "")) == os.path.normpath(item.directory)
+            ):
+                matched_key = k
+                break
+        if matched_key:
+            entry = idx.pop(matched_key)
+            deleted_count += 1
+            vp = entry.get("vault_path")
+            if vp:
+                try:
+                    vp_path = Path(vp).resolve()
+                    if vp_path.is_file() and vault_root in vp_path.parents:
+                        vp_path.unlink()
+                except Exception:
+                    pass
+
+    if deleted_count > 0:
+        FolderVault.save_index(idx, force=True)
+        push_system_log("INFO", f"Deleted {deleted_count} selected file(s) from Shadow Vault")
+
+    return {"status": "deleted", "deletedCount": deleted_count}
+
+
 @router.get("/repair/list")
 def list_repair_candidates():
     base_dir = Path(__file__).resolve().parent.parent.parent

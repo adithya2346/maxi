@@ -47,7 +47,9 @@ function Vault() {
   const [hiddenTempCount, setHiddenTempCount] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
-  const [justRestored, setJustRestored] = useState<{ name: string; directory: string; action: "restored" | "deleted" } | null>(null);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [banner, setBanner] = useState<{ text: string; tone: "restored" | "deleted" } | null>(null);
   const [query, setQuery] = useState("");
   const [kindFilter, setKindFilter] = useState<"all" | FileKind>("all");
   const [statusFilter, setStatusFilter] = useState<"all" | "protected" | "deleted" | "restored">("all");
@@ -86,6 +88,36 @@ function Vault() {
     });
   }, [items, query, kindFilter, statusFilter]);
 
+  const visibleItems = useMemo(() => filtered.slice(0, 250), [filtered]);
+  const allVisibleSelected =
+    visibleItems.length > 0 && visibleItems.every((v) => selectedIds.has(v.id));
+
+  const toggleSelect = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleSelectAll = () => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allVisibleSelected) {
+        visibleItems.forEach((v) => next.delete(v.id));
+      } else {
+        visibleItems.forEach((v) => next.add(v.id));
+      }
+      return next;
+    });
+  };
+
+  const showBanner = (text: string, tone: "restored" | "deleted") => {
+    setBanner({ text, tone });
+    setTimeout(() => setBanner((cur) => (cur?.text === text ? null : cur)), 4500);
+  };
+
   const restoreItem = async (v: VaultEntry) => {
     setBusy(v.id);
     try {
@@ -101,9 +133,8 @@ function Vault() {
         setItems((p) =>
           p.map((x) => (x.id === v.id ? { ...x, restored: true, status: "restored" } : x)),
         );
-        setJustRestored({ name: v.name, directory: v.directory, action: "restored" });
+        showBanner(`Restored ${v.name} to ${v.directory}`, "restored");
         await refreshNow();
-        setTimeout(() => setJustRestored((cur) => (cur?.name === v.name ? null : cur)), 4500);
       }
     } finally {
       setBusy(null);
@@ -123,12 +154,41 @@ function Vault() {
       ]);
       if (res.ok) {
         setItems((p) => p.filter((x) => x.id !== v.id));
-        setJustRestored({ name: v.name, directory: v.directory, action: "deleted" });
+        setSelectedIds((prev) => {
+          const next = new Set(prev);
+          next.delete(v.id);
+          return next;
+        });
+        showBanner(`Removed ${v.name} from Shadow Vault`, "deleted");
         await refreshNow();
-        setTimeout(() => setJustRestored((cur) => (cur?.name === v.name ? null : cur)), 4500);
       }
     } finally {
       setDeleting(null);
+    }
+  };
+
+  const deleteSelected = async () => {
+    const targets = items.filter((v) => selectedIds.has(v.id));
+    if (targets.length === 0) return;
+    setBulkDeleting(true);
+    try {
+      const res = await fetch("/api/system/vault/delete-batch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          items: targets.map((t) => ({ id: t.id, name: t.name, directory: t.directory })),
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const removedSet = new Set(targets.map((t) => t.id));
+        setItems((p) => p.filter((x) => !removedSet.has(x.id)));
+        setSelectedIds(new Set());
+        showBanner(`Removed ${data.deletedCount ?? targets.length} selected file(s) from Shadow Vault`, "deleted");
+        await refreshNow();
+      }
+    } finally {
+      setBulkDeleting(false);
     }
   };
 
@@ -185,52 +245,95 @@ function Vault() {
         </div>
       </div>
 
-      {justRestored ? (
+      <div className="flex items-center justify-between gap-2 border-b border-hud-line/50 bg-void/30 px-3 py-1.5 text-[10px]">
+        <label className="flex cursor-pointer items-center gap-2 text-muted-foreground select-none hover:text-foreground">
+          <input
+            type="checkbox"
+            checked={allVisibleSelected}
+            onChange={toggleSelectAll}
+            className="h-3.5 w-3.5 accent-primary"
+          />
+          <span className="uppercase tracking-[0.14em]">
+            Select All ({visibleItems.length})
+          </span>
+        </label>
+        <div className="flex items-center gap-2">
+          {selectedIds.size > 0 ? (
+            <>
+              <span className="text-primary">{selectedIds.size} selected</span>
+              <button
+                type="button"
+                onClick={() => setSelectedIds(new Set())}
+                className="border border-hud-line px-2 py-0.5 text-[9.5px] uppercase tracking-[0.14em] text-muted-foreground hover:text-foreground"
+              >
+                Clear
+              </button>
+              <button
+                type="button"
+                disabled={bulkDeleting}
+                onClick={() => void deleteSelected()}
+                className="flex items-center gap-1 border border-alert/60 bg-alert/15 px-2.5 py-0.5 text-[9.5px] uppercase tracking-[0.14em] text-alert hover:bg-alert/25 disabled:opacity-50"
+              >
+                <Trash2 className={`h-3 w-3 ${bulkDeleting ? "animate-pulse" : ""}`} />
+                <span>{bulkDeleting ? "Deleting..." : `Delete Selected (${selectedIds.size})`}</span>
+              </button>
+            </>
+          ) : null}
+        </div>
+      </div>
+
+      {banner ? (
         <div
           className={`flex animate-rise items-center gap-2 border-b px-3 py-1.5 text-[10.5px] ${
-            justRestored.action === "deleted"
+            banner.tone === "deleted"
               ? "border-alert/50 bg-alert/10 text-alert"
               : "border-signal/50 bg-signal/10 text-signal-cool"
           }`}
         >
-          {justRestored.action === "deleted" ? (
+          {banner.tone === "deleted" ? (
             <Trash2 className="h-3.5 w-3.5 shrink-0" />
           ) : (
             <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
           )}
-          <span className="truncate">
-            {justRestored.action === "deleted" ? (
-              <>
-                Removed <b className="text-foreground">{justRestored.name}</b> from Shadow Vault
-              </>
-            ) : (
-              <>
-                Restored <b className="text-foreground">{justRestored.name}</b> to {justRestored.directory}
-              </>
-            )}
-          </span>
+          <span className="truncate">{banner.text}</span>
         </div>
       ) : null}
 
       <div className="flex-1 divide-y divide-hud-line/50 overflow-auto">
-        {filtered.length === 0 ? (
+        {visibleItems.length === 0 ? (
           <p className="px-3 py-4 text-[11px] text-muted-foreground">
             {items.length === 0
               ? "No sealed files in Shadow Vault yet."
               : "No vault files match your current filter."}
           </p>
         ) : (
-          filtered.slice(0, 250).map((v) => {
+          visibleItems.map((v) => {
             const isBusy = busy === v.id;
             const isDeleting = deleting === v.id;
             const isRestored = v.restored || v.status === "restored";
+            const isSelected = selectedIds.has(v.id);
             return (
               <div
                 key={v.id}
-                className={`relative grid grid-cols-[46px_minmax(0,1fr)_80px_130px_80px_76px_auto_auto] items-center gap-2 px-3 py-2 text-[11px] transition-colors ${
-                  isBusy ? "bg-primary/10" : isDeleting ? "bg-alert/10" : isRestored ? "bg-signal/5" : ""
+                className={`relative grid grid-cols-[24px_46px_minmax(0,1fr)_80px_130px_80px_76px_auto_auto] items-center gap-2 px-3 py-2 text-[11px] transition-colors ${
+                  isSelected
+                    ? "bg-primary/10"
+                    : isBusy
+                      ? "bg-primary/10"
+                      : isDeleting
+                        ? "bg-alert/10"
+                        : isRestored
+                          ? "bg-signal/5"
+                          : ""
                 }`}
               >
+                <input
+                  type="checkbox"
+                  checked={isSelected}
+                  onChange={() => toggleSelect(v.id)}
+                  aria-label={`Select ${v.name}`}
+                  className="h-3.5 w-3.5 cursor-pointer accent-primary"
+                />
                 <span className="text-signal-cool">{KIND_LABEL[v.kind] ?? "FILE"}</span>
                 <span className="truncate text-foreground" title={v.directory}>{v.name}</span>
                 <span className="tabular text-primary">{formatBytes(v.bytes)}</span>
@@ -248,7 +351,7 @@ function Vault() {
                   {isRestored ? "Restored" : v.status}
                 </span>
                 <button
-                  disabled={isRestored || isBusy || isDeleting}
+                  disabled={isRestored || isBusy || isDeleting || bulkDeleting}
                   onClick={() => void restoreItem(v)}
                   className={`flex w-24 items-center justify-center gap-1 border px-2 py-0.5 text-[9.5px] uppercase tracking-[0.16em] transition-all ${
                     isBusy
@@ -273,7 +376,7 @@ function Vault() {
                   )}
                 </button>
                 <button
-                  disabled={isBusy || isDeleting}
+                  disabled={isBusy || isDeleting || bulkDeleting}
                   onClick={() => void deleteItem(v)}
                   title="Remove from Shadow Vault"
                   className="flex w-20 items-center justify-center gap-1 border border-alert/50 px-2 py-0.5 text-[9.5px] uppercase tracking-[0.14em] text-alert transition-colors hover:bg-alert/15 disabled:opacity-50"
