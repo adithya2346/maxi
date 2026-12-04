@@ -26,6 +26,10 @@ export type ConfidenceRow = {
   label: string;
   value: number;
   count: number;
+  totalBytes?: number;
+  intactCount?: number;
+  deletedCount?: number;
+  hint?: string;
 };
 
 export type HexRow = {

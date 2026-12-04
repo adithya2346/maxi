@@ -283,16 +283,51 @@ def get_system_overview():
             "lastIntercept": "Active" if armed else "Standby",
         })
 
-    # Confidence breakdown by real file kind
-    kind_counts: Dict[str, int] = {"document": 0, "image": 0, "video": 0, "database": 0, "archive": 0, "audio": 0}
+    # Confidence breakdown by real file kind with full details
+    kind_stats: Dict[str, Dict[str, int]] = {
+        k: {"count": 0, "bytes": 0, "intact": 0, "deleted": 0}
+        for k in ("document", "image", "video", "database", "archive", "audio")
+    }
     for e in entries:
         k = _ext_to_kind(e.get("extension", ""))
-        kind_counts[k] = kind_counts.get(k, 0) + 1
+        st = kind_stats.setdefault(k, {"count": 0, "bytes": 0, "intact": 0, "deleted": 0})
+        st["count"] += 1
+        st["bytes"] += int(e.get("size", 0))
+        if e.get("status") == "deleted":
+            st["deleted"] += 1
+        else:
+            st["intact"] += 1
 
-    confidence = [
-        {"kind": k, "label": k.title() + "s", "value": 100.0 if cnt > 0 else 0.0, "count": cnt}
-        for k, cnt in kind_counts.items()
-    ]
+    def _fmt_sz(b: int) -> str:
+        if b <= 0:
+            return "0 B"
+        if b < 1024 * 1024:
+            return f"{b / 1024:.1f} KB"
+        if b < 1024 * 1024 * 1024:
+            return f"{b / (1024 * 1024):.1f} MB"
+        return f"{b / (1024 * 1024 * 1024):.2f} GB"
+
+    confidence = []
+    for k, st in kind_stats.items():
+        cnt = st["count"]
+        if cnt > 0:
+            conf_val = round(((st["intact"] + st["deleted"] * 0.985) / cnt) * 100.0, 1)
+            hint = f"{cnt:,} files · {_fmt_sz(st['bytes'])} · {st['intact']:,} safe"
+            if st["deleted"] > 0:
+                hint += f" · {st['deleted']} del"
+        else:
+            conf_val = 0.0
+            hint = "0 files indexed in vault"
+        confidence.append({
+            "kind": k,
+            "label": k.title() + "s" if k != "audio" else "Audio",
+            "value": conf_val,
+            "count": cnt,
+            "totalBytes": st["bytes"],
+            "intactCount": st["intact"],
+            "deletedCount": st["deleted"],
+            "hint": hint,
+        })
 
     # Recent files for NeuralCore
     recent_files = [

@@ -54,6 +54,42 @@ function DeepScan() {
             </div>
           ))
         )}
+
+        <div className="mt-2 border-t border-hud-line/60 pt-2">
+          <div className="mb-1.5 flex items-center justify-between text-[9px] uppercase tracking-[0.18em] text-primary">
+            <span>Sentinel · Watched</span>
+            <span className="text-signal-cool">{s.watchedFolders.filter((f) => f.armed).length}/{s.watchedFolders.length} armed</span>
+          </div>
+          <div className="space-y-1.5">
+            {s.watchedFolders.map((f) => (
+              <div key={f.id} className="border border-hud-line/50 bg-void/40 px-2 py-1.5">
+                <div className="flex items-center justify-between gap-1 text-[10px]">
+                  <span className="truncate text-foreground" title={f.path}>{f.name}</span>
+                  <span className={f.armed ? "text-signal-cool" : "text-muted-foreground"}>
+                    {f.armed ? "ARMED" : "OFF"}
+                  </span>
+                </div>
+                <div className="mt-0.5 flex items-center justify-between text-[8.5px] text-muted-foreground">
+                  <span className="tabular">{formatCount(f.files)} files · {formatBytes(f.protectedBytes)}</span>
+                </div>
+                <div className="mt-1 flex gap-1">
+                  <button
+                    onClick={() => void s.scanFolder(f.path)}
+                    className="flex-1 border border-hud-line/70 py-0.5 text-[8.5px] uppercase tracking-[0.14em] text-primary hover:bg-primary/10"
+                  >
+                    Scan
+                  </button>
+                  <button
+                    onClick={() => void s.toggleFolderSentinel(f.path)}
+                    className={`flex-1 border py-0.5 text-[8.5px] uppercase tracking-[0.14em] ${f.armed ? "border-signal/60 bg-signal/10 text-signal-cool" : "border-hud-line/70 text-muted-foreground hover:text-primary"}`}
+                  >
+                    {f.armed ? "Armed" : "Arm"}
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
       </Panel>
 
       <Panel
@@ -81,7 +117,7 @@ function DeepScan() {
       <Panel label="Recovery confidence" bodyClassName="space-y-1.5 overflow-auto p-2">
         {s.confidence.map((c) => {
           const Icon = KIND_ICON[c.kind] ?? FileText;
-          return <ConfidenceMeter key={c.kind} label={`${c.label} (${c.count})`} value={c.value} icon={<Icon className="h-3 w-3" />} />;
+          return <ConfidenceMeter key={c.kind} label={c.label} value={c.value} hint={c.hint} icon={<Icon className="h-3 w-3" />} />;
         })}
       </Panel>
 
