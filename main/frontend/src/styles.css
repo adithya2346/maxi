@@ -393,7 +393,26 @@
   transform-box: view-box;
   animation: neural-ripple 3s linear infinite;
 }
-.neural-core[data-active="false"] * { animation-play-state: paused; }
+.core-pop-node {
+  transform-origin: 300px 210px;
+  transform-box: view-box;
+  animation: aegisCorePop 0.75s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.neural-core[data-active="false"] *:not(.core-pop-node):not(.core-pop-node *) { animation-play-state: paused; }
+@keyframes aegisCorePop {
+  0% {
+    opacity: 0;
+    transform: scale(0.08);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
 @keyframes neural-flow {
   from { stroke-dashoffset: 0; }
   to { stroke-dashoffset: -100; }
