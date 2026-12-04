@@ -527,7 +527,8 @@ def restore_from_vault(req: RestoreRequest):
 
     _RECOVERED_COUNT += 1
     push_system_log("NEURAL", f"Restored '{req.name}' -> {res.get('restored_to', req.directory)}")
-    return {"status": "restored", "result": res}
+    safe_res = {k: v for k, v in res.items() if not isinstance(v, (bytes, bytearray))}
+    return {"status": "restored", "result": safe_res}
 
 
 class DismissDeletionRequest(BaseModel):
