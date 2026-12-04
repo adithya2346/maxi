@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { CheckCircle2, RefreshCw, Search } from "lucide-react";
+import { CheckCircle2, RefreshCw, Search, Trash2 } from "lucide-react";
 
 import { Panel } from "@/components/hud/Panel";
 import { KIND_LABEL, type FileKind } from "@/lib/aegis-data";
@@ -46,7 +46,8 @@ function Vault() {
   const [items, setItems] = useState<VaultEntry[]>([]);
   const [hiddenTempCount, setHiddenTempCount] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
-  const [justRestored, setJustRestored] = useState<{ name: string; directory: string } | null>(null);
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const [justRestored, setJustRestored] = useState<{ name: string; directory: string; action: "restored" | "deleted" } | null>(null);
   const [query, setQuery] = useState("");
   const [kindFilter, setKindFilter] = useState<"all" | FileKind>("all");
   const [statusFilter, setStatusFilter] = useState<"all" | "protected" | "deleted" | "restored">("all");
@@ -100,12 +101,34 @@ function Vault() {
         setItems((p) =>
           p.map((x) => (x.id === v.id ? { ...x, restored: true, status: "restored" } : x)),
         );
-        setJustRestored({ name: v.name, directory: v.directory });
+        setJustRestored({ name: v.name, directory: v.directory, action: "restored" });
         await refreshNow();
         setTimeout(() => setJustRestored((cur) => (cur?.name === v.name ? null : cur)), 4500);
       }
     } finally {
       setBusy(null);
+    }
+  };
+
+  const deleteItem = async (v: VaultEntry) => {
+    setDeleting(v.id);
+    try {
+      const [res] = await Promise.all([
+        fetch("/api/system/vault/delete", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: v.id, name: v.name, directory: v.directory }),
+        }),
+        new Promise((r) => setTimeout(r, 300)),
+      ]);
+      if (res.ok) {
+        setItems((p) => p.filter((x) => x.id !== v.id));
+        setJustRestored({ name: v.name, directory: v.directory, action: "deleted" });
+        await refreshNow();
+        setTimeout(() => setJustRestored((cur) => (cur?.name === v.name ? null : cur)), 4500);
+      }
+    } finally {
+      setDeleting(null);
     }
   };
 
@@ -163,10 +186,28 @@ function Vault() {
       </div>
 
       {justRestored ? (
-        <div className="flex animate-rise items-center gap-2 border-b border-signal/50 bg-signal/10 px-3 py-1.5 text-[10.5px] text-signal-cool">
-          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+        <div
+          className={`flex animate-rise items-center gap-2 border-b px-3 py-1.5 text-[10.5px] ${
+            justRestored.action === "deleted"
+              ? "border-alert/50 bg-alert/10 text-alert"
+              : "border-signal/50 bg-signal/10 text-signal-cool"
+          }`}
+        >
+          {justRestored.action === "deleted" ? (
+            <Trash2 className="h-3.5 w-3.5 shrink-0" />
+          ) : (
+            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+          )}
           <span className="truncate">
-            Restored <b className="text-foreground">{justRestored.name}</b> to {justRestored.directory}
+            {justRestored.action === "deleted" ? (
+              <>
+                Removed <b className="text-foreground">{justRestored.name}</b> from Shadow Vault
+              </>
+            ) : (
+              <>
+                Restored <b className="text-foreground">{justRestored.name}</b> to {justRestored.directory}
+              </>
+            )}
           </span>
         </div>
       ) : null}
@@ -181,12 +222,13 @@ function Vault() {
         ) : (
           filtered.slice(0, 250).map((v) => {
             const isBusy = busy === v.id;
+            const isDeleting = deleting === v.id;
             const isRestored = v.restored || v.status === "restored";
             return (
               <div
                 key={v.id}
-                className={`relative grid grid-cols-[50px_minmax(0,1fr)_85px_135px_85px_80px_auto] items-center gap-2.5 px-3 py-2 text-[11px] transition-colors ${
-                  isBusy ? "bg-primary/10" : isRestored ? "bg-signal/5" : ""
+                className={`relative grid grid-cols-[46px_minmax(0,1fr)_80px_130px_80px_76px_auto_auto] items-center gap-2 px-3 py-2 text-[11px] transition-colors ${
+                  isBusy ? "bg-primary/10" : isDeleting ? "bg-alert/10" : isRestored ? "bg-signal/5" : ""
                 }`}
               >
                 <span className="text-signal-cool">{KIND_LABEL[v.kind] ?? "FILE"}</span>
@@ -206,9 +248,9 @@ function Vault() {
                   {isRestored ? "Restored" : v.status}
                 </span>
                 <button
-                  disabled={isRestored || isBusy}
+                  disabled={isRestored || isBusy || isDeleting}
                   onClick={() => void restoreItem(v)}
-                  className={`flex w-28 items-center justify-center gap-1 border px-2 py-0.5 text-[9.5px] uppercase tracking-[0.16em] transition-all ${
+                  className={`flex w-24 items-center justify-center gap-1 border px-2 py-0.5 text-[9.5px] uppercase tracking-[0.16em] transition-all ${
                     isBusy
                       ? "border-primary bg-primary/20 text-primary"
                       : isRestored
@@ -229,6 +271,15 @@ function Vault() {
                   ) : (
                     <span>Restore</span>
                   )}
+                </button>
+                <button
+                  disabled={isBusy || isDeleting}
+                  onClick={() => void deleteItem(v)}
+                  title="Remove from Shadow Vault"
+                  className="flex w-20 items-center justify-center gap-1 border border-alert/50 px-2 py-0.5 text-[9.5px] uppercase tracking-[0.14em] text-alert transition-colors hover:bg-alert/15 disabled:opacity-50"
+                >
+                  <Trash2 className={`h-2.5 w-2.5 ${isDeleting ? "animate-pulse" : ""}`} />
+                  <span>{isDeleting ? "..." : "Delete"}</span>
                 </button>
               </div>
             );

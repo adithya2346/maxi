@@ -22,7 +22,11 @@ export function WindowFrame({ children }: { children: ReactNode }) {
     if (refreshing) return;
     setRefreshing(true);
     try {
-      await scanFolder();
+      try {
+        await scanFolder();
+      } catch {
+        // continue refreshing UI even if scanFolder fails
+      }
       await refreshNow();
       window.dispatchEvent(new CustomEvent("aegis:refresh"));
       await router.invalidate();
@@ -34,8 +38,8 @@ export function WindowFrame({ children }: { children: ReactNode }) {
   return (
     <div className="hud-grid flex h-screen w-screen items-center justify-center bg-void p-3">
       <div className="relative flex h-full w-full flex-col overflow-hidden border border-hud-line bg-background panel-glow">
-        <header className="pywebview-drag-region flex h-8 shrink-0 items-center justify-between border-b border-hud-line bg-panel-strong/60 pl-3 select-none">
-          <div className="flex min-w-0 items-center gap-2">
+        <header className="flex h-8 shrink-0 items-center justify-between border-b border-hud-line bg-panel-strong/60 pl-3 select-none">
+          <div className="pywebview-drag-region flex min-w-0 flex-1 items-center gap-2 h-full">
             <Shield className="h-4 w-4 shrink-0 text-primary" />
             <span className="truncate font-display text-[11px] font-bold tracking-[0.3em] text-primary text-glow">
               AEGIS
@@ -44,13 +48,13 @@ export function WindowFrame({ children }: { children: ReactNode }) {
               Neural Recovery Engine
             </span>
           </div>
-          <div className="flex h-full items-center">
+          <div className="flex h-full items-center" style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}>
             <button
               type="button"
               onClick={() => void handleRefresh()}
               disabled={refreshing}
               title="Re-scan laptop & refresh all data"
-              className="mr-1 flex h-5 items-center gap-1.5 border border-hud-line bg-primary/10 px-2.5 text-[9.5px] uppercase tracking-[0.16em] text-primary transition-colors hover:bg-primary/20 disabled:opacity-60"
+              className="mr-1 flex h-5 cursor-pointer items-center gap-1.5 border border-hud-line bg-primary/10 px-2.5 text-[9.5px] uppercase tracking-[0.16em] text-primary transition-colors hover:bg-primary/20 disabled:opacity-60"
             >
               <RefreshCw className={`h-3 w-3 ${refreshing ? "animate-spin" : ""}`} />
               <span>{refreshing ? "Refreshing" : "Refresh"}</span>
@@ -65,7 +69,7 @@ export function WindowFrame({ children }: { children: ReactNode }) {
                 type="button"
                 aria-label={label}
                 onClick={() => (window as unknown as { pywebview?: { api?: Record<string, () => void> } }).pywebview?.api?.[action]?.()}
-                className={`flex h-full w-10 items-center justify-center text-muted-foreground transition-colors ${i === 2 ? "hover:bg-destructive hover:text-destructive-foreground" : "hover:bg-primary/10 hover:text-primary"}`}
+                className={`flex h-full w-10 cursor-pointer items-center justify-center text-muted-foreground transition-colors ${i === 2 ? "hover:bg-destructive hover:text-destructive-foreground" : "hover:bg-primary/10 hover:text-primary"}`}
               >
                 <Icon className="h-3 w-3" />
               </button>

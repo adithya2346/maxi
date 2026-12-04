@@ -499,6 +499,46 @@ def restore_from_vault(req: RestoreRequest):
     return {"status": "restored", "result": res}
 
 
+class DeleteVaultRequest(BaseModel):
+    id: Optional[str] = None
+    name: str
+    directory: str
+
+
+@router.post("/vault/delete")
+def delete_from_vault(req: DeleteVaultRequest):
+    idx = FolderVault.load_index()
+    target_full = os.path.normpath(os.path.join(req.directory, req.name))
+    matched_key = None
+    for k, entry in idx.items():
+        if (req.id and k == req.id) or os.path.normpath(k) == target_full or (
+            entry.get("name") == req.name
+            and os.path.normpath(entry.get("directory", "")) == os.path.normpath(req.directory)
+        ):
+            matched_key = k
+            break
+
+    if not matched_key:
+        raise HTTPException(status_code=404, detail=f"Vault entry not found: {req.name}")
+
+    entry = idx.pop(matched_key)
+    FolderVault.save_index(idx, force=True)
+
+    # Safely remove only the sealed replica inside the vault directory
+    vault_root = (settings.workspace_dir / "vault").resolve()
+    vp = entry.get("vault_path")
+    if vp:
+        try:
+            vp_path = Path(vp).resolve()
+            if vp_path.is_file() and vault_root in vp_path.parents:
+                vp_path.unlink()
+        except Exception:
+            pass
+
+    push_system_log("INFO", f"Deleted '{req.name}' from Shadow Vault")
+    return {"status": "deleted", "name": req.name}
+
+
 @router.get("/repair/list")
 def list_repair_candidates():
     base_dir = Path(__file__).resolve().parent.parent.parent
