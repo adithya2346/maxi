@@ -499,8 +499,9 @@ def restore_from_vault(req: RestoreRequest):
     global _RECOVERED_COUNT
     res = recover_target_file(req.name, req.directory)
     if not res:
-        push_system_log("WARN", f"Restore failed: {req.name} not found in Vault or Recycle Bin")
-        raise HTTPException(status_code=404, detail=f"Could not restore {req.name}")
+        msg = f"File '{req.name}' is not present in the Shadow Vault or Recycle Bin, so it cannot be restored."
+        push_system_log("WARN", msg)
+        raise HTTPException(status_code=404, detail=msg)
 
     # Persist 'restored' status in FolderVault index so it stays labeled RESTORED across refreshes
     target_full = os.path.normpath(os.path.join(req.directory, req.name))
