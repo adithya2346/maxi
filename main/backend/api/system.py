@@ -408,23 +408,63 @@ def toggle_sentinel(req: SentinelToggleRequest):
     return {"active": ok, "directory": _SENTINEL_DIR}
 
 
+_TEMP_EXTENSIONS = {
+    "tmp", "temp", "bak", "swp", "swo", "crdownload", "part", "partial",
+    "cache", "dmp", "lock", "lck", "pyc", "pyo", "etl", "blf", "regtrans-ms",
+    "chk", "old", "gid", "fts", "ftg", "lnk",
+}
+_TEMP_FILENAMES = {
+    "thumbs.db", "desktop.ini", ".ds_store", "ntuser.dat", "usrclass.dat",
+}
+_TEMP_PATH_PARTS = (
+    "\\temp\\", "/temp/", "\\tmp\\", "/tmp/", "\\__pycache__\\", "/__pycache__/",
+    "\\node_modules\\", "/node_modules/", "\\.git\\", "/.git/", "\\$recycle.bin\\",
+)
+
+
+def _is_temporary_file(name: str, ext: str, directory: str) -> bool:
+    low_name = (name or "").strip().lower()
+    low_ext = (ext or "").strip().lower().lstrip(".")
+    low_dir = (directory or "").strip().lower()
+    if not low_name:
+        return True
+    if low_name.startswith(("~$", ".~", "~", "._")) or low_name in _TEMP_FILENAMES:
+        return True
+    if low_name.endswith((".tmp", ".temp", ".crdownload", ".part", ".swp", "~")):
+        return True
+    if low_ext in _TEMP_EXTENSIONS:
+        return True
+    if any(part in low_dir for part in _TEMP_PATH_PARTS):
+        return True
+    return False
+
+
 @router.get("/vault")
 def get_real_vault():
     vault_idx = FolderVault.load_index(reload_from_disk=True)
     items = []
+    hidden_temp = 0
     for k, v in vault_idx.items():
+        name = v.get("name", "")
+        ext = v.get("extension", "")
+        directory = v.get("directory", "")
+        if _is_temporary_file(name, ext, directory):
+            hidden_temp += 1
+            continue
         items.append({
             "id": k,
-            "name": v.get("name", ""),
-            "directory": v.get("directory", ""),
-            "kind": _ext_to_kind(v.get("extension", "")),
+            "name": name,
+            "directory": directory,
+            "kind": _ext_to_kind(ext),
             "bytes": int(v.get("size", 0)),
             "sealedAt": v.get("last_modified_str", ""),
+            "lastModified": float(v.get("last_modified", 0) or 0),
             "hash": (v.get("sha256", "") or "")[:10],
             "status": v.get("status", "protected"),
             "restored": v.get("status") == "restored",
         })
-    return {"items": items}
+    items.sort(key=lambda x: (0 if x["status"] == "deleted" else 1, -x["lastModified"]))
+    return {"items": items, "hiddenTempCount": hidden_temp}
 
 
 class RestoreRequest(BaseModel):
