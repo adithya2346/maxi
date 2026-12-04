@@ -137,18 +137,40 @@ function DeepScan() {
         </div>
       </Panel>
 
-      <Panel label="Hex dump" bodyClassName="overflow-hidden p-2">
-        {s.hexDump.length === 0 ? (
-          <p className="text-[9.5px] text-muted-foreground">Reading sector bytes...</p>
-        ) : (
-          s.hexDump.slice(0, 10).map((r) => (
-            <p key={r.offset} className="truncate text-[9.5px] tabular">
-              <span className="text-primary">{hexOffset(r.offset)}</span>{" "}
-              <span className="text-foreground/70">{r.bytes.slice(0, 8).map(hexByte).join(" ")}</span>{" "}
-              <span className="text-signal-cool">{r.ascii.slice(0, 8)}</span>
-            </p>
-          ))
-        )}
+      <Panel
+        label="Hex dump"
+        right={
+          s.hexDump[0]?.file ? (
+            <span className="max-w-[125px] truncate text-[9px] tracking-[0.12em] text-signal-cool" title={s.hexDump[0].file}>
+              {s.hexDump[0].file}
+            </span>
+          ) : null
+        }
+        bodyClassName="flex flex-col overflow-hidden p-0"
+      >
+        <div className="grid grid-cols-[52px_minmax(0,1fr)_54px] items-center gap-2 border-b border-hud-line/50 bg-void/60 px-2.5 py-1 text-[8.5px] uppercase tracking-[0.14em] text-muted-foreground">
+          <span>Off</span>
+          <span>00 01 02 03 04 05 06 07</span>
+          <span className="text-right">ASCII</span>
+        </div>
+        <div className="flex-1 space-y-0.5 overflow-auto px-2.5 py-1.5">
+          {s.hexDump.length === 0 ? (
+            <p className="text-[9.5px] text-muted-foreground">Reading sector bytes...</p>
+          ) : (
+            s.hexDump.slice(0, 12).map((r) => (
+              <div
+                key={r.offset}
+                className="grid grid-cols-[52px_minmax(0,1fr)_54px] items-center gap-2 text-[9.5px] leading-tight tabular hover:bg-primary/5"
+              >
+                <span className="text-primary">{hexOffset(r.offset)}</span>
+                <span className="truncate tracking-[0.04em] text-foreground/80">
+                  {r.bytes.slice(0, 8).map(hexByte).join(" ")}
+                </span>
+                <span className="text-right text-signal-cool">{r.ascii.slice(0, 8)}</span>
+              </div>
+            ))
+          )}
+        </div>
       </Panel>
     </div>
   );
