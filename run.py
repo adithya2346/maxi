@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """
-AI Data Recovery & Digital Evidence Reconstruction System
-Unified Application Launcher.
+Unified Application Launcher for the merged
+AI Data Recovery + FalconDataRescue forensic platform.
 
 Usage:
     python run.py              → Interactive menu
     python run.py desktop      → Launch Desktop GUI App
     python run.py cli          → Launch CLI Recovery Tool
-    python run.py server       → Start FastAPI Web Server
+    python run.py server       → Start merged FastAPI Web Server (API + SPA)
     python run.py falcon       → FalconDataRescue File Repair
     python run.py ntfs         → NTFS Direct Volume Scanner
     python run.py benchmark    → Run Synthetic Benchmark
@@ -19,19 +19,18 @@ import subprocess
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
-APP_DIR = BASE_DIR / "ai-data-recovery"
-FALCON_DIR = BASE_DIR / "falconDataRescue"
+# The merged project now lives in a single directory: ./main
+MAIN_DIR = BASE_DIR / "main"
 
-# Setup Python paths
-if str(APP_DIR) not in sys.path:
-    sys.path.insert(0, str(APP_DIR))
-if str(FALCON_DIR / "backend") not in sys.path:
-    sys.path.insert(0, str(FALCON_DIR / "backend"))
+# The merged backend is imported as the top-level `backend` package, so the
+# project root (main/) must be importable.
+if str(MAIN_DIR) not in sys.path:
+    sys.path.insert(0, str(MAIN_DIR))
 
 
 def print_menu():
     print("=" * 75)
-    print("      AI DATA RECOVERY & EVIDENCE RECONSTRUCTION SYSTEM")
+    print("      AI DATA RECOVERY & EVIDENCE RECONSTRUCTION SYSTEM (MERGED)")
     print("=" * 75)
     print(" [0] Launch Desktop App (Real-Time Deleted File & Photo Monitor GUI)")
     print(" [1] AEGIS Forensic CLI Tool (Interactive Recovery)")
@@ -39,14 +38,14 @@ def print_menu():
     print(" [3] FalconDataRescue: Scan NTFS Volume for Deleted Files ($MFT)")
     print(" [4] Run Benchmark on Corrupted Test Samples")
     print(" [5] Run Automated Pytest Test Suite")
-    print(" [6] Start FastAPI Server & Web Dashboard (http://localhost:8000)")
+    print(" [6] Start Merged FastAPI Server (http://localhost:8000)")
     print(" [7] Exit")
     print("=" * 75)
 
 
 def run_falcon_repair():
     print("\n--- FalconDataRescue File & Folder Reconstruction ---")
-    sample_dir = FALCON_DIR / "test_corrupted_samples"
+    sample_dir = MAIN_DIR / "test_corrupted_samples"
     samples = []
     if sample_dir.exists():
         samples = [f.name for f in sample_dir.iterdir() if f.is_file() and not f.name.endswith(".txt")]
@@ -70,14 +69,13 @@ def run_falcon_repair():
         return
 
     out_dir = str(BASE_DIR / "recovered_output")
-    script = str(FALCON_DIR / "recover_file.py")
+    script = str(MAIN_DIR / "recover_file.py")
     subprocess.run([sys.executable, script, target_path, out_dir])
 
 
 def run_falcon_ntfs():
     print("\n--- FalconDataRescue Direct NTFS Volume Scanner ---")
-    sys.path.insert(0, str(FALCON_DIR / "backend"))
-    from app.services import ntfs_deleted_recovery as ndr
+    from backend.falcon.services import ntfs_deleted_recovery as ndr
     drives = ndr.list_drives()
     print("Available Drives:")
     for d in drives:
@@ -100,7 +98,7 @@ def run_falcon_ntfs():
 
 
 def launch(choice: str):
-    os.chdir(APP_DIR)
+    os.chdir(MAIN_DIR)
 
     if choice in ("0", "desktop"):
         from desktop_app import main as app_main
@@ -118,7 +116,7 @@ def launch(choice: str):
     elif choice in ("5", "test"):
         subprocess.run([sys.executable, "-m", "pytest", "tests/", "-v"])
     elif choice in ("6", "server"):
-        print("\nStarting FastAPI server on http://127.0.0.1:8000 ...")
+        print("\nStarting merged FastAPI server on http://127.0.0.1:8000 ...")
         subprocess.run([sys.executable, "-m", "backend.main"])
     else:
         print("Exiting.")
@@ -131,7 +129,7 @@ def main():
         return
 
     # Interactive menu
-    os.chdir(APP_DIR)
+    os.chdir(MAIN_DIR)
     print_menu()
     choice = input("Enter choice [0-7] (default 0): ").strip() or "0"
     launch(choice)
