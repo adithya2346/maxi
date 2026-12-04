@@ -6,10 +6,10 @@ import { formatBytes } from "@/lib/aegis-engine";
 import type { PendingDeletion } from "@/lib/aegis-store";
 
 const DELETED_SLOTS = [
-  [36, 26],
-  [444, 26],
-  [36, 336],
-  [444, 336],
+  [24, 24],
+  [440, 24],
+  [24, 338],
+  [440, 338],
 ] as const;
 
 /**
@@ -46,26 +46,6 @@ export function NeuralCore({
   return (
     <svg viewBox="0 0 600 420" className="neural-core absolute inset-0 h-full w-full" data-active={active} role="img" aria-label="Neural core reassembling files">
       <defs>
-        <style>{`
-          @keyframes aegisCorePop {
-            0% {
-              opacity: 0;
-              transform: scale(0.12);
-            }
-            65% {
-              opacity: 1;
-              transform: scale(1.06);
-            }
-            100% {
-              opacity: 1;
-              transform: scale(1);
-            }
-          }
-          .core-pop-node {
-            transform-origin: 300px 210px;
-            animation: aegisCorePop 0.6s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-          }
-        `}</style>
         <radialGradient id="core" cx="50%" cy="45%" r="50%">
           <stop offset="0%" stopColor="var(--foreground)" />
           <stop offset="30%" stopColor="var(--signal-cool)" />
@@ -127,13 +107,13 @@ export function NeuralCore({
         const slot = DELETED_SLOTS[i];
         if (!slot) return null;
         const [dx, dy] = slot;
-        const cx = dx + 60;
-        const cy = dy + 22;
+        const cx = dx + 68;
+        const cy = dy + 24;
         return (
           <g
             key={df.id}
             className="core-pop-node cursor-pointer"
-            style={{ animationDelay: `${i * 110}ms` }}
+            style={{ animationDelay: `${i * 120}ms` }}
             onClick={() =>
               window.dispatchEvent(
                 new CustomEvent("aegis:recover", {
@@ -154,8 +134,8 @@ export function NeuralCore({
               x2={cx}
               y2={cy}
               stroke="var(--alert)"
-              strokeOpacity="0.85"
-              strokeWidth="1.5"
+              strokeOpacity="0.9"
+              strokeWidth="1.6"
               strokeDasharray="4 4"
               className="neural-link"
             />
@@ -172,26 +152,26 @@ export function NeuralCore({
               className="neural-stream"
               style={{ animationDelay: `${i * -0.4}s` }}
             />
-            <circle cx={cx} cy={cy} r="3.5" fill="var(--alert)" />
+            <circle cx={cx} cy={cy} r="4" fill="var(--alert)" />
             <rect
               x={dx}
               y={dy}
-              width="120"
-              height="44"
+              width="136"
+              height="48"
               rx="2"
               fill="var(--void)"
-              fillOpacity="0.94"
+              fillOpacity="0.95"
               stroke="var(--alert)"
-              strokeWidth="1.2"
+              strokeWidth="1.4"
             />
-            <rect x={dx} y={dy} width="120" height="13" fill="var(--alert)" fillOpacity="0.22" />
-            <text x={dx + 6} y={dy + 9.5} fontSize="6.8" fontWeight="bold" fill="var(--alert)" fontFamily="var(--font-mono)">
+            <rect x={dx} y={dy} width="136" height="14" fill="var(--alert)" fillOpacity="0.24" />
+            <text x={dx + 6} y={dy + 10} fontSize="7" fontWeight="bold" fill="var(--alert)" fontFamily="var(--font-mono)">
               DELETED · {formatBytes(df.size)}
             </text>
-            <text x={dx + 6} y={dy + 25} fontSize="8" fontWeight="bold" fill="var(--foreground)" fontFamily="var(--font-mono)">
-              {df.name.slice(0, 20)}
+            <text x={dx + 6} y={dy + 27} fontSize="8.5" fontWeight="bold" fill="var(--foreground)" fontFamily="var(--font-mono)">
+              {df.name.slice(0, 21)}
             </text>
-            <text x={dx + 6} y={dy + 37} fontSize="6.5" fill="var(--primary)" fontFamily="var(--font-mono)">
+            <text x={dx + 6} y={dy + 40} fontSize="6.8" fill="var(--primary)" fontFamily="var(--font-mono)">
               CLICK TO RECOVER
             </text>
           </g>
