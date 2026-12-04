@@ -1,12 +1,11 @@
 import type { ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
-import { Activity, Archive, Eye, FileCheck2, Minus, ScanSearch, Shield, Square, Wrench, X } from "lucide-react";
+import { Activity, Archive, FileCheck2, Minus, ScanSearch, Shield, Square, Wrench, X } from "lucide-react";
 
 import { useAegis, useElapsed } from "@/lib/aegis-store";
 
 const NAV = [
   { to: "/", label: "Deep Scan", icon: ScanSearch },
-  { to: "/sentinel", label: "Sentinel", icon: Eye },
   { to: "/vault", label: "Vault", icon: Archive },
   { to: "/repair", label: "Repair", icon: Wrench },
   { to: "/evidence", label: "Evidence", icon: FileCheck2 },
