@@ -130,7 +130,7 @@ function DeepScan() {
         }
         bodyClassName="relative"
       >
-        <NeuralCore files={s.recovered} active={s.scanning} deletedFiles={s.pendingDeletions} />
+        <NeuralCore files={s.recovered} active={s.scanning} />
         <div className="absolute inset-x-3 bottom-2">
           <Meter value={s.progress} />
         </div>

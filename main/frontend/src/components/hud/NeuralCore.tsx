@@ -2,30 +2,12 @@ import { useMemo } from "react";
 
 import type { RecoveredFile } from "@/lib/aegis-data";
 import { KIND_LABEL } from "@/lib/aegis-data";
-import { formatBytes } from "@/lib/aegis-engine";
-import type { PendingDeletion } from "@/lib/aegis-store";
-
-const DELETED_SLOTS = [
-  [24, 24],
-  [440, 24],
-  [24, 338],
-  [440, 338],
-] as const;
 
 /**
  * Centerpiece: a gold neural core with emerald rays pulling file cards in,
- * framed by cream orbit rings. Deleted files pop out from the center core
- * connected by pulsing alert rays.
+ * framed by cream orbit rings.
  */
-export function NeuralCore({
-  files,
-  active,
-  deletedFiles = [],
-}: {
-  files: RecoveredFile[];
-  active: boolean;
-  deletedFiles?: PendingDeletion[];
-}) {
+export function NeuralCore({ files, active }: { files: RecoveredFile[]; active: boolean }) {
   const nodes = useMemo(() => {
     const out: Array<{ x: number; y: number; r: number }> = [];
     let s = 7;
@@ -38,7 +20,6 @@ export function NeuralCore({
     return out;
   }, []);
   const cards = files.slice(0, 6);
-  const poppedDeleted = deletedFiles.slice(0, 4);
   const slots = [
     [70, 60], [480, 55], [30, 210], [500, 230], [90, 360], [450, 370],
   ] as const;
@@ -98,86 +79,9 @@ export function NeuralCore({
       <circle cx="300" cy="210" r="42" fill="url(#core)" className="neural-glow" />
       <circle cx="300" cy="210" r="22" fill="none" stroke="var(--primary)" strokeWidth="1" />
       {[0, 1, 2].map((i) => (
-        <circle key={`p${i}`} cx="300" cy="210" r="30" fill="none" stroke={poppedDeleted.length > 0 ? "var(--alert)" : "var(--signal-cool)"} strokeWidth="1"
+        <circle key={`p${i}`} cx="300" cy="210" r="30" fill="none" stroke="var(--signal-cool)" strokeWidth="1"
           className="neural-wave" style={{ animationDelay: `${i * -1}s` }} />
       ))}
-
-      {/* Popped-up deleted files connected directly to the center core */}
-      {poppedDeleted.map((df, i) => {
-        const slot = DELETED_SLOTS[i];
-        if (!slot) return null;
-        const [dx, dy] = slot;
-        const cx = dx + 68;
-        const cy = dy + 24;
-        return (
-          <g
-            key={df.id}
-            className="core-pop-node cursor-pointer"
-            style={{ animationDelay: `${i * 120}ms` }}
-            onClick={() =>
-              window.dispatchEvent(
-                new CustomEvent("aegis:recover", {
-                  detail: {
-                    id: df.id,
-                    name: df.name,
-                    directory: df.directory,
-                    size: df.size,
-                    detectedAt: df.detectedAt,
-                  },
-                }),
-              )
-            }
-          >
-            <line
-              x1="300"
-              y1="210"
-              x2={cx}
-              y2={cy}
-              stroke="var(--alert)"
-              strokeOpacity="0.9"
-              strokeWidth="1.6"
-              strokeDasharray="4 4"
-              className="neural-link"
-            />
-            <line
-              x1="300"
-              y1="210"
-              x2={cx}
-              y2={cy}
-              stroke="var(--primary)"
-              strokeWidth="3.2"
-              strokeLinecap="round"
-              pathLength="100"
-              strokeDasharray="4 96"
-              className="neural-stream"
-              style={{ animationDelay: `${i * -0.4}s` }}
-            />
-            <circle cx={cx} cy={cy} r="4" fill="var(--alert)" />
-            <rect
-              x={dx}
-              y={dy}
-              width="136"
-              height="48"
-              rx="2"
-              fill="var(--void)"
-              fillOpacity="0.95"
-              stroke="var(--alert)"
-              strokeWidth="1.4"
-            />
-            <rect x={dx} y={dy} width="136" height="14" fill="var(--alert)" fillOpacity="0.24" />
-            <text x={dx + 6} y={dy + 10} fontSize="7" fontWeight="bold" fill="var(--alert)" fontFamily="var(--font-mono)">
-              DELETED · {formatBytes(df.size)}
-            </text>
-            <text x={dx + 6} y={dy + 27} fontSize="8.5" fontWeight="bold" fill="var(--foreground)" fontFamily="var(--font-mono)">
-              {df.name.slice(0, 21)}
-            </text>
-            <text x={dx + 6} y={dy + 40} fontSize="6.8" fill="var(--primary)" fontFamily="var(--font-mono)">
-              CLICK TO RECOVER
-            </text>
-          </g>
-        );
-      })}
-
       <text x="300" y="300" textAnchor="middle" fontSize="8" letterSpacing="3" fill="var(--primary)" fontFamily="var(--font-mono)">NEURAL CORE</text>
     </svg>
   );
