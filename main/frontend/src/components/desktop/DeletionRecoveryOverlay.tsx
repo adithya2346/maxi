@@ -27,48 +27,100 @@ const FRAGMENT_TEMPLATES: Array<{ id: string; label: string; offset: string }> =
   { id: "FRAG_12", label: "EOI Footer", offset: "0x00B000" },
 ];
 
-type RecoveryStage = "assembling" | "sweeping" | "restored" | "error";
+const HEX_SAMPLES = [
+  "4D 5A 90 00 03 00 00 00",
+  "89 50 4E 47 0D 0A 1A 0A",
+  "FF D8 FF E0 00 10 4A 46",
+  "25 50 44 46 2D 31 2E 37",
+  "50 4B 03 04 14 00 00 00",
+  "7F 45 4C 46 02 01 01 00",
+];
+
+type RecoveryStage = "initializing" | "assembling" | "sweeping" | "restored" | "error";
 
 export function DeletionRecoveryOverlay() {
   const { pendingDeletions, dismissDeletion, refreshNow } = useAegis();
   const [activeJob, setActiveJob] = useState<PendingDeletion | null>(null);
-  const [stage, setStage] = useState<RecoveryStage>("assembling");
+  const [stage, setStage] = useState<RecoveryStage>("initializing");
   const [nodes, setNodes] = useState<FragmentNode[]>([]);
   const [sweepPct, setSweepPct] = useState(0);
+  const [elapsedMs, setElapsedMs] = useState(0);
+  const [hexTick, setHexTick] = useState(0);
   const [restoredPath, setRestoredPath] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
 
   useEffect(() => {
+    const onRecover = (ev: Event) => {
+      const detail = (ev as CustomEvent<Partial<PendingDeletion>>).detail;
+      if (!detail?.name || !detail?.directory) return;
+      setActiveJob({
+        id: detail.id || `${detail.directory}/${detail.name}::${Date.now()}`,
+        name: detail.name,
+        directory: detail.directory,
+        full_path: detail.full_path || `${detail.directory}\\${detail.name}`,
+        size: Number(detail.size || 0),
+        detectedAt: detail.detectedAt || "",
+      });
+    };
+    window.addEventListener("aegis:recover", onRecover);
+    return () => window.removeEventListener("aegis:recover", onRecover);
+  }, []);
+
+  useEffect(() => {
     if (!activeJob) return;
-    setStage("assembling");
+    setStage("initializing");
     setSweepPct(0);
+    setElapsedMs(0);
+    setHexTick(0);
     setRestoredPath("");
     setErrorMsg("");
     setNodes(FRAGMENT_TEMPLATES.map((t) => ({ ...t, locked: false, flashing: false })));
 
     let cancelled = false;
     let lockedIdx = 0;
+    let fragTimer: ReturnType<typeof setInterval> | null = null;
+    let sweepTimer: ReturnType<typeof setInterval> | null = null;
 
-    // Sequentially snap fragments into the neural matrix with a brief flash
-    const fragTimer = setInterval(() => {
-      if (cancelled) return;
-      lockedIdx += 1;
-      setNodes((prev) =>
-        prev.map((n, idx) => ({
-          ...n,
-          locked: idx < lockedIdx,
-          flashing: idx === lockedIdx - 1,
-        })),
-      );
-      if (lockedIdx >= FRAGMENT_TEMPLATES.length) {
-        clearInterval(fragTimer);
-        setTimeout(() => {
-          if (!cancelled) setStage("sweeping");
-        }, 180);
+    const clockTimer = setInterval(() => {
+      if (!cancelled) {
+        setElapsedMs((ms) => ms + 100);
+        setHexTick((t) => (t + 1) % HEX_SAMPLES.length);
       }
-    }, 90);
+    }, 100);
 
-    // Run real backend recovery in parallel with animation
+    // Stage 0 -> Stage 1 after 500ms lock-on delay
+    const startDelay = setTimeout(() => {
+      if (cancelled) return;
+      setStage("assembling");
+
+      // Sequentially snap fragments into the neural matrix (~210ms each = ~2.5s)
+      fragTimer = setInterval(() => {
+        if (cancelled) return;
+        lockedIdx += 1;
+        setNodes((prev) =>
+          prev.map((n, idx) => ({
+            ...n,
+            locked: idx < lockedIdx,
+            flashing: idx === lockedIdx - 1,
+          })),
+        );
+        if (lockedIdx >= FRAGMENT_TEMPLATES.length) {
+          if (fragTimer) clearInterval(fragTimer);
+          setTimeout(() => {
+            if (cancelled) return;
+            setNodes((prev) => prev.map((n) => ({ ...n, locked: true, flashing: false })));
+            setStage("sweeping");
+            // Stage 2: Laser bitstream sweep (~2.1s)
+            sweepTimer = setInterval(() => {
+              if (cancelled) return;
+              setSweepPct((p) => (p >= 100 ? 100 : p + 3));
+            }, 60);
+          }, 350);
+        }
+      }, 210);
+    }, 500);
+
+    // Run real backend recovery in parallel with paced animation
     const recoverPromise = fetch("/api/system/vault/restore", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -81,16 +133,13 @@ export function DeletionRecoveryOverlay() {
       return res.json();
     });
 
-    const sweepTimer = setInterval(() => {
-      if (cancelled) return;
-      setSweepPct((p) => (p >= 100 ? 100 : p + 5));
-    }, 65);
-
-    Promise.all([recoverPromise, new Promise((r) => setTimeout(r, 2200))])
+    Promise.all([recoverPromise, new Promise((r) => setTimeout(r, 5500))])
       .then(async ([data]) => {
         if (cancelled) return;
-        clearInterval(fragTimer);
-        clearInterval(sweepTimer);
+        clearTimeout(startDelay);
+        if (fragTimer) clearInterval(fragTimer);
+        if (sweepTimer) clearInterval(sweepTimer);
+        clearInterval(clockTimer);
         setNodes(FRAGMENT_TEMPLATES.map((t) => ({ ...t, locked: true, flashing: false })));
         setSweepPct(100);
         const dest = data?.result?.restored_to || activeJob.full_path;
@@ -101,16 +150,20 @@ export function DeletionRecoveryOverlay() {
       })
       .catch((err: Error) => {
         if (cancelled) return;
-        clearInterval(fragTimer);
-        clearInterval(sweepTimer);
+        clearTimeout(startDelay);
+        if (fragTimer) clearInterval(fragTimer);
+        if (sweepTimer) clearInterval(sweepTimer);
+        clearInterval(clockTimer);
         setErrorMsg(err.message || "Could not restore file.");
         setStage("error");
       });
 
     return () => {
       cancelled = true;
-      clearInterval(fragTimer);
-      clearInterval(sweepTimer);
+      clearTimeout(startDelay);
+      if (fragTimer) clearInterval(fragTimer);
+      if (sweepTimer) clearInterval(sweepTimer);
+      clearInterval(clockTimer);
     };
   }, [activeJob, refreshNow]);
 
@@ -119,9 +172,11 @@ export function DeletionRecoveryOverlay() {
   const overallPct =
     stage === "restored"
       ? 100
-      : stage === "assembling"
-        ? Math.round((lockedCount / Math.max(1, nodes.length)) * 60)
-        : Math.min(99, 60 + Math.round(sweepPct * 0.4));
+      : stage === "initializing"
+        ? 4
+        : stage === "assembling"
+          ? 5 + Math.round((lockedCount / Math.max(1, nodes.length)) * 55)
+          : Math.min(99, 60 + Math.round(sweepPct * 0.4));
 
   return (
     <>
@@ -175,42 +230,90 @@ export function DeletionRecoveryOverlay() {
                 </span>
               </div>
               <span className="border border-signal/40 bg-signal/10 px-2 py-0.5 text-[9px] uppercase tracking-[0.16em] text-signal-cool">
-                {stage === "assembling"
-                  ? "Stage 1 · Locking Clusters"
-                  : stage === "sweeping"
-                    ? "Stage 2 · Laser Bitstream Fusion"
-                    : stage === "restored"
-                      ? "100% Authentic · 0 B Fabricated"
-                      : "Recovery Error"}
+                {stage === "initializing"
+                  ? "Stage 0 · Acquiring Sector Map"
+                  : stage === "assembling"
+                    ? "Stage 1 · Locking Clusters"
+                    : stage === "sweeping"
+                      ? "Stage 2 · Laser Bitstream Fusion"
+                      : stage === "restored"
+                        ? "100% Authentic · 0 B Fabricated"
+                        : "Recovery Error"}
               </span>
             </div>
 
             <div className="space-y-3 p-4">
+              {/* Stage Stepper + Live Forensic Telemetry */}
+              <div className="flex flex-wrap items-center justify-between gap-2 border border-hud-line/60 bg-void/70 px-3 py-1.5 text-[9px] uppercase tracking-[0.14em]">
+                <div className="flex items-center gap-2">
+                  <span className={stage === "initializing" ? "font-bold text-primary" : "text-signal-cool"}>
+                    01 · Sector Lock
+                  </span>
+                  <span className="text-muted-foreground">/</span>
+                  <span className={stage === "assembling" ? "font-bold text-primary" : stage === "sweeping" || stage === "restored" ? "text-signal-cool" : "text-muted-foreground"}>
+                    02 · Cluster Matrix
+                  </span>
+                  <span className="text-muted-foreground">/</span>
+                  <span className={stage === "sweeping" ? "font-bold text-primary" : stage === "restored" ? "text-signal-cool" : "text-muted-foreground"}>
+                    03 · SHA-256 Fusion
+                  </span>
+                </div>
+                <span className="font-mono text-[9px] text-muted-foreground tabular">
+                  {stage === "restored"
+                    ? `VERIFIED · ${(elapsedMs / 1000).toFixed(1)}s`
+                    : `${HEX_SAMPLES[hexTick]} · ${(elapsedMs / 1000).toFixed(1)}s`}
+                </span>
+              </div>
+
               {/* Futuristic SVG Energy Core + 4x3 Fragment Grid + Laser Sweep */}
               <div className="hud-grid relative overflow-hidden border border-hud-line/80 bg-void p-3">
                 {/* Background SVG Neural Core & Connecting Rays */}
                 <svg
                   viewBox="0 0 600 260"
-                  className="pointer-events-none absolute inset-0 h-full w-full opacity-55"
+                  className="pointer-events-none absolute inset-0 h-full w-full opacity-70"
                   aria-hidden="true"
                 >
                   <defs>
                     <radialGradient id="recCore" cx="50%" cy="50%" r="50%">
-                      <stop offset="0%" stopColor="var(--primary)" stopOpacity="0.65" />
-                      <stop offset="55%" stopColor="var(--signal)" stopOpacity="0.25" />
+                      <stop offset="0%" stopColor="var(--primary)" stopOpacity="0.75" />
+                      <stop offset="55%" stopColor="var(--signal)" stopOpacity="0.3" />
                       <stop offset="100%" stopColor="var(--signal)" stopOpacity="0" />
                     </radialGradient>
                   </defs>
-                  <circle cx="300" cy="130" r="68" fill="url(#recCore)" />
-                  <ellipse
+                  <circle cx="300" cy="130" r="76" fill="url(#recCore)" />
+                  <g className="origin-[300px_130px] animate-[spin_14s_linear_infinite]">
+                    <ellipse
+                      cx="300"
+                      cy="130"
+                      rx="185"
+                      ry="58"
+                      fill="none"
+                      stroke="var(--primary)"
+                      strokeOpacity="0.45"
+                      strokeDasharray="6 8"
+                    />
+                  </g>
+                  <g className="origin-[300px_130px] animate-[spin_9s_linear_infinite_reverse]">
+                    <ellipse
+                      cx="300"
+                      cy="130"
+                      rx="120"
+                      ry="92"
+                      fill="none"
+                      stroke="var(--signal)"
+                      strokeOpacity="0.38"
+                      strokeDasharray="3 6"
+                    />
+                  </g>
+                  <circle
                     cx="300"
                     cy="130"
-                    rx="170"
-                    ry="52"
+                    r={stage === "sweeping" ? "28" : "20"}
                     fill="none"
                     stroke="var(--primary)"
-                    strokeOpacity="0.35"
-                    strokeDasharray="4 6"
+                    strokeOpacity="0.8"
+                    strokeWidth="1.5"
+                    className="transition-all duration-500"
                   />
                   {nodes.map((n, idx) => {
                     const col = idx % 4;
@@ -218,17 +321,27 @@ export function DeletionRecoveryOverlay() {
                     const tx = 85 + col * 143;
                     const ty = 45 + row * 85;
                     return (
-                      <line
-                        key={n.id}
-                        x1="300"
-                        y1="130"
-                        x2={tx}
-                        y2={ty}
-                        stroke={n.locked ? "var(--signal)" : "var(--hud-line)"}
-                        strokeWidth={n.locked ? "1.3" : "0.6"}
-                        strokeDasharray="3 4"
-                        className={n.locked ? "neural-link" : ""}
-                      />
+                      <g key={n.id}>
+                        <line
+                          x1="300"
+                          y1="130"
+                          x2={tx}
+                          y2={ty}
+                          stroke={n.flashing ? "var(--primary)" : n.locked ? "var(--signal)" : "var(--hud-line)"}
+                          strokeWidth={n.flashing ? "2" : n.locked ? "1.3" : "0.6"}
+                          strokeDasharray="3 4"
+                          className={n.locked ? "neural-link" : ""}
+                        />
+                        {n.locked ? (
+                          <circle
+                            cx={tx}
+                            cy={ty}
+                            r={n.flashing ? "5" : "2.5"}
+                            fill={n.flashing ? "var(--primary)" : "var(--signal)"}
+                            opacity="0.85"
+                          />
+                        ) : null}
+                      </g>
                     );
                   })}
                 </svg>
@@ -274,13 +387,15 @@ export function DeletionRecoveryOverlay() {
               <div className="space-y-1">
                 <div className="flex items-center justify-between text-[10px] uppercase tracking-[0.16em]">
                   <span className="text-muted-foreground">
-                    {stage === "assembling"
-                      ? `Magnetic Cluster Assembly: ${lockedCount}/${nodes.length} locked`
-                      : stage === "sweeping"
-                        ? "Bitstream CRC & SHA-256 Verification..."
-                        : stage === "restored"
-                          ? "Reconstruction Complete"
-                          : "Reconstruction Interrupted"}
+                    {stage === "initializing"
+                      ? "Acquiring Sector & Shadow Journal Signatures..."
+                      : stage === "assembling"
+                        ? `Magnetic Cluster Assembly: ${lockedCount}/${nodes.length} locked`
+                        : stage === "sweeping"
+                          ? "Bitstream CRC & SHA-256 Verification..."
+                          : stage === "restored"
+                            ? "Reconstruction Complete"
+                            : "Reconstruction Interrupted"}
                   </span>
                   <span className="font-bold tabular text-primary">{overallPct}%</span>
                 </div>
@@ -327,7 +442,7 @@ export function DeletionRecoveryOverlay() {
                 </span>
                 <button
                   type="button"
-                  disabled={stage === "assembling" || stage === "sweeping"}
+                  disabled={stage === "initializing" || stage === "assembling" || stage === "sweeping"}
                   onClick={() => setActiveJob(null)}
                   className="border border-hud-line bg-primary/10 px-4 py-1 text-[10px] uppercase tracking-[0.18em] text-primary hover:bg-primary/20 disabled:opacity-40"
                 >

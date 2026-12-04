@@ -118,27 +118,17 @@ function Vault() {
     setTimeout(() => setBanner((cur) => (cur?.text === text ? null : cur)), 4500);
   };
 
-  const restoreItem = async (v: VaultEntry) => {
-    setBusy(v.id);
-    try {
-      const [res] = await Promise.all([
-        fetch("/api/system/vault/restore", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ name: v.name, directory: v.directory }),
-        }),
-        new Promise((r) => setTimeout(r, 450)),
-      ]);
-      if (res.ok) {
-        setItems((p) =>
-          p.map((x) => (x.id === v.id ? { ...x, restored: true, status: "restored" } : x)),
-        );
-        showBanner(`Restored ${v.name} to ${v.directory}`, "restored");
-        await refreshNow();
-      }
-    } finally {
-      setBusy(null);
-    }
+  const restoreItem = (v: VaultEntry) => {
+    window.dispatchEvent(
+      new CustomEvent("aegis:recover", {
+        detail: {
+          id: v.id,
+          name: v.name,
+          directory: v.directory,
+          size: v.bytes,
+        },
+      }),
+    );
   };
 
   const deleteItem = async (v: VaultEntry) => {
