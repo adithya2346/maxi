@@ -463,7 +463,7 @@ def get_real_vault():
             "status": v.get("status", "protected"),
             "restored": v.get("status") == "restored",
         })
-    items.sort(key=lambda x: (0 if x["status"] == "deleted" else 1, -x["lastModified"]))
+    items.sort(key=lambda x: -x["lastModified"])
     return {"items": items, "hiddenTempCount": hidden_temp}
 
 
@@ -479,6 +479,21 @@ def restore_from_vault(req: RestoreRequest):
     if not res:
         push_system_log("WARN", f"Restore failed: {req.name} not found in Vault or Recycle Bin")
         raise HTTPException(status_code=404, detail=f"Could not restore {req.name}")
+
+    # Persist 'restored' status in FolderVault index so it stays labeled RESTORED across refreshes
+    target_full = os.path.normpath(os.path.join(req.directory, req.name))
+    idx = FolderVault.load_index()
+    updated = False
+    for k, entry in idx.items():
+        if os.path.normpath(k) == target_full or (
+            entry.get("name") == req.name
+            and os.path.normpath(entry.get("directory", "")) == os.path.normpath(req.directory)
+        ):
+            entry["status"] = "restored"
+            updated = True
+    if updated:
+        FolderVault.save_index(idx, force=True)
+
     _RECOVERED_COUNT += 1
     push_system_log("NEURAL", f"Restored '{req.name}' -> {res.get('restored_to', req.directory)}")
     return {"status": "restored", "result": res}

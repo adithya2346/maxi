@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Search } from "lucide-react";
+import { CheckCircle2, RefreshCw, Search } from "lucide-react";
 
 import { Panel } from "@/components/hud/Panel";
 import { KIND_LABEL, type FileKind } from "@/lib/aegis-data";
@@ -46,6 +46,7 @@ function Vault() {
   const [items, setItems] = useState<VaultEntry[]>([]);
   const [hiddenTempCount, setHiddenTempCount] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
+  const [justRestored, setJustRestored] = useState<{ name: string; directory: string } | null>(null);
   const [query, setQuery] = useState("");
   const [kindFilter, setKindFilter] = useState<"all" | FileKind>("all");
   const [statusFilter, setStatusFilter] = useState<"all" | "protected" | "deleted" | "restored">("all");
@@ -87,14 +88,21 @@ function Vault() {
   const restoreItem = async (v: VaultEntry) => {
     setBusy(v.id);
     try {
-      const res = await fetch("/api/system/vault/restore", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: v.name, directory: v.directory }),
-      });
+      const [res] = await Promise.all([
+        fetch("/api/system/vault/restore", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: v.name, directory: v.directory }),
+        }),
+        new Promise((r) => setTimeout(r, 450)),
+      ]);
       if (res.ok) {
-        setItems((p) => p.map((x) => (x.id === v.id ? { ...x, restored: true, status: "restored" } : x)));
+        setItems((p) =>
+          p.map((x) => (x.id === v.id ? { ...x, restored: true, status: "restored" } : x)),
+        );
+        setJustRestored({ name: v.name, directory: v.directory });
         await refreshNow();
+        setTimeout(() => setJustRestored((cur) => (cur?.name === v.name ? null : cur)), 4500);
       }
     } finally {
       setBusy(null);
@@ -103,7 +111,7 @@ function Vault() {
 
   return (
     <Panel
-      label="Shadow vault · sealed laptop files"
+      label="Shadow vault · latest to oldest"
       right={
         <span className="text-[9.5px] uppercase tracking-[0.14em] text-muted-foreground">
           {filtered.length} shown · {hiddenTempCount} temp hidden
@@ -154,6 +162,15 @@ function Vault() {
         </div>
       </div>
 
+      {justRestored ? (
+        <div className="flex animate-rise items-center gap-2 border-b border-signal/50 bg-signal/10 px-3 py-1.5 text-[10.5px] text-signal-cool">
+          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate">
+            Restored <b className="text-foreground">{justRestored.name}</b> to {justRestored.directory}
+          </span>
+        </div>
+      ) : null}
+
       <div className="flex-1 divide-y divide-hud-line/50 overflow-auto">
         {filtered.length === 0 ? (
           <p className="px-3 py-4 text-[11px] text-muted-foreground">
@@ -162,22 +179,60 @@ function Vault() {
               : "No vault files match your current filter."}
           </p>
         ) : (
-          filtered.slice(0, 250).map((v) => (
-            <div key={v.id} className="grid grid-cols-[50px_minmax(0,1fr)_90px_140px_90px_auto] items-center gap-3 px-3 py-2 text-[11px]">
-              <span className="text-signal-cool">{KIND_LABEL[v.kind] ?? "FILE"}</span>
-              <span className="truncate text-foreground" title={v.directory}>{v.name}</span>
-              <span className="tabular text-primary">{formatBytes(v.bytes)}</span>
-              <span className="tabular text-muted-foreground">{v.sealedAt}</span>
-              <span className="tabular text-signal-cool">#{v.hash}</span>
-              <button
-                disabled={v.restored || busy === v.id}
-                onClick={() => void restoreItem(v)}
-                className="w-24 border border-hud-line px-2 py-0.5 text-[9.5px] uppercase tracking-[0.18em] text-primary hover:bg-primary/10 disabled:text-muted-foreground"
+          filtered.slice(0, 250).map((v) => {
+            const isBusy = busy === v.id;
+            const isRestored = v.restored || v.status === "restored";
+            return (
+              <div
+                key={v.id}
+                className={`relative grid grid-cols-[50px_minmax(0,1fr)_85px_135px_85px_80px_auto] items-center gap-2.5 px-3 py-2 text-[11px] transition-colors ${
+                  isBusy ? "bg-primary/10" : isRestored ? "bg-signal/5" : ""
+                }`}
               >
-                {busy === v.id ? "..." : v.restored ? "Restored" : "Restore"}
-              </button>
-            </div>
-          ))
+                <span className="text-signal-cool">{KIND_LABEL[v.kind] ?? "FILE"}</span>
+                <span className="truncate text-foreground" title={v.directory}>{v.name}</span>
+                <span className="tabular text-primary">{formatBytes(v.bytes)}</span>
+                <span className="tabular text-muted-foreground">{v.sealedAt}</span>
+                <span className="tabular text-signal-cool">#{v.hash}</span>
+                <span
+                  className={`text-center text-[9px] uppercase tracking-[0.14em] ${
+                    isRestored
+                      ? "border border-signal/50 bg-signal/15 px-1.5 py-0.5 text-signal-cool"
+                      : v.status === "deleted"
+                        ? "border border-alert/50 bg-alert/15 px-1.5 py-0.5 text-alert"
+                        : "text-muted-foreground"
+                  }`}
+                >
+                  {isRestored ? "Restored" : v.status}
+                </span>
+                <button
+                  disabled={isRestored || isBusy}
+                  onClick={() => void restoreItem(v)}
+                  className={`flex w-28 items-center justify-center gap-1 border px-2 py-0.5 text-[9.5px] uppercase tracking-[0.16em] transition-all ${
+                    isBusy
+                      ? "border-primary bg-primary/20 text-primary"
+                      : isRestored
+                        ? "border-signal/40 bg-signal/10 text-signal-cool"
+                        : "border-hud-line text-primary hover:bg-primary/10"
+                  }`}
+                >
+                  {isBusy ? (
+                    <>
+                      <RefreshCw className="h-2.5 w-2.5 animate-spin" />
+                      <span>Restoring</span>
+                    </>
+                  ) : isRestored ? (
+                    <>
+                      <CheckCircle2 className="h-2.5 w-2.5" />
+                      <span>Restored</span>
+                    </>
+                  ) : (
+                    <span>Restore</span>
+                  )}
+                </button>
+              </div>
+            );
+          })
         )}
       </div>
     </Panel>
