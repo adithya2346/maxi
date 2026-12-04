@@ -28,6 +28,7 @@ from backend.api.recovery import router as recovery_router
 from backend.api.status import router as status_router
 from backend.api.results import router as results_router
 from backend.api.ai_recovery_router import router as ai_recovery_router
+from backend.api.system import router as system_router
 
 # Falcon forensic sub-system (folded into the merged application).
 import backend.falcon.models  # noqa: F401  — register Falcon models on the same metadata
@@ -59,6 +60,7 @@ app.include_router(recovery_router)
 app.include_router(status_router)
 app.include_router(results_router)
 app.include_router(ai_recovery_router)
+app.include_router(system_router)
 
 # ── Falcon forensic API ───────────────────────────────────────────────────────
 app.include_router(falcon_router)

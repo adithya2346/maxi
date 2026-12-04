@@ -28,7 +28,7 @@ import uvicorn
 import webview
 
 from backend.main import app as fastapi_app
-from backend.recovery.folder_sentinel import AutoRecoverySentinel
+from backend.api.system import start_default_sentinel, stop_default_sentinel
 
 
 def _find_free_port(preferred: int = 8765) -> int:
@@ -94,16 +94,8 @@ def _start_backend(port: int):
 
 def _start_sentinel():
     desktop_dir = Path.home() / "Desktop"
-    if not desktop_dir.exists():
-        return None
-    sentinel = AutoRecoverySentinel(
-        directory=str(desktop_dir),
-        target_filename="*",
-        auto_recover=False,
-        poll_interval=1.0,
-    )
-    sentinel.start()
-    return sentinel
+    start_default_sentinel(str(desktop_dir) if desktop_dir.exists() else None)
+    return True
 
 
 def main():
@@ -131,7 +123,7 @@ def main():
     finally:
         if sentinel:
             try:
-                sentinel.stop()
+                stop_default_sentinel()
             except Exception:
                 pass
         if server:
