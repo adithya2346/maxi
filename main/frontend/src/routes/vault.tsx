@@ -65,6 +65,11 @@ function Vault() {
 
   useEffect(() => {
     void loadVault();
+    const onRefresh = () => {
+      void loadVault();
+    };
+    window.addEventListener("aegis:refresh", onRefresh);
+    return () => window.removeEventListener("aegis:refresh", onRefresh);
   }, [loadVault]);
 
   const filtered = useMemo(() => {

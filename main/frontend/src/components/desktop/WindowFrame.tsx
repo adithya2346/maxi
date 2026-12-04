@@ -1,6 +1,6 @@
-import type { ReactNode } from "react";
-import { Link } from "@tanstack/react-router";
-import { Activity, Archive, FileCheck2, Minus, ScanSearch, Shield, Square, Wrench, X } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { Link, useRouter } from "@tanstack/react-router";
+import { Activity, Archive, FileCheck2, Minus, RefreshCw, ScanSearch, Shield, Square, Wrench, X } from "lucide-react";
 
 import { useAegis, useElapsed } from "@/lib/aegis-store";
 
@@ -13,8 +13,24 @@ const NAV = [
 
 /** Desktop window chrome: title bar, icon rail, status bar. Gold on black. */
 export function WindowFrame({ children }: { children: ReactNode }) {
-  const { scanning, progress, throughput } = useAegis();
+  const { scanning, progress, throughput, scanFolder, refreshNow } = useAegis();
   const elapsed = useElapsed();
+  const router = useRouter();
+  const [refreshing, setRefreshing] = useState(false);
+
+  const handleRefresh = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    try {
+      await scanFolder();
+      await refreshNow();
+      window.dispatchEvent(new CustomEvent("aegis:refresh"));
+      await router.invalidate();
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
   return (
     <div className="hud-grid flex h-screen w-screen items-center justify-center bg-void p-3">
       <div className="relative flex h-full w-full flex-col overflow-hidden border border-hud-line bg-background panel-glow">
@@ -29,6 +45,16 @@ export function WindowFrame({ children }: { children: ReactNode }) {
             </span>
           </div>
           <div className="flex h-full items-center">
+            <button
+              type="button"
+              onClick={() => void handleRefresh()}
+              disabled={refreshing}
+              title="Re-scan laptop & refresh all data"
+              className="mr-1 flex h-5 items-center gap-1.5 border border-hud-line bg-primary/10 px-2.5 text-[9.5px] uppercase tracking-[0.16em] text-primary transition-colors hover:bg-primary/20 disabled:opacity-60"
+            >
+              <RefreshCw className={`h-3 w-3 ${refreshing ? "animate-spin" : ""}`} />
+              <span>{refreshing ? "Refreshing" : "Refresh"}</span>
+            </button>
             {[
               { Icon: Minus, action: "minimize", label: "Minimize" },
               { Icon: Square, action: "toggle_maximize", label: "Maximize" },

@@ -22,13 +22,18 @@ function Evidence() {
   const [verified, setVerified] = useState(true);
 
   useEffect(() => {
-    void fetch("/api/system/evidence")
-      .then((r) => (r.ok ? r.json() : { items: [], verified: true }))
-      .then((d) => {
-        setItems(d.items ?? []);
-        setVerified(Boolean(d.verified ?? true));
-      })
-      .catch(() => {});
+    const loadEvidence = () => {
+      void fetch("/api/system/evidence")
+        .then((r) => (r.ok ? r.json() : { items: [], verified: true }))
+        .then((d) => {
+          setItems(d.items ?? []);
+          setVerified(Boolean(d.verified ?? true));
+        })
+        .catch(() => {});
+    };
+    loadEvidence();
+    window.addEventListener("aegis:refresh", loadEvidence);
+    return () => window.removeEventListener("aegis:refresh", loadEvidence);
   }, []);
 
   return (
