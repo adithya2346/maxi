@@ -29,6 +29,7 @@ _LOG_LOCK = threading.Lock()
 _LIVE_LOGS: List[Dict[str, Any]] = []
 _LOG_SEQ = 0
 _SENTINEL: Optional[AutoRecoverySentinel] = None
+_DRIVE_SENTINELS: Dict[str, AutoRecoverySentinel] = {}
 _SENTINEL_DIR: str = str(Path.home() / "Desktop")
 _SELECTED_DRIVE: str = "C:\\"
 _SCANNING: bool = True
@@ -140,11 +141,48 @@ def start_default_sentinel(directory: Optional[str] = None) -> bool:
     return True
 
 
+def ensure_drive_sentinel(drive_root: str) -> bool:
+    """Arm a recursive real-time sentinel on a non-OS drive (e.g. D:\\) so deletions anywhere on it are detected."""
+    drv = drive_root.strip()
+    if not drv.endswith("\\"):
+        drv += "\\"
+    key = drv.upper()
+    # Skip watching C:\ root recursively to avoid Windows/AppData churn; user folders handle C:\
+    sys_drive = (Path.home().drive or "C:").rstrip("\\").upper() + "\\"
+    if key == sys_drive or not os.path.exists(drv):
+        return False
+
+    existing = _DRIVE_SENTINELS.get(key)
+    if existing and existing.is_active():
+        return True
+
+    sentinel = AutoRecoverySentinel(
+        directory=drv,
+        target_filename="*",
+        auto_recover=False,
+        on_deletion=_on_sentinel_deletion,
+        on_recovery=_on_sentinel_recovery,
+        on_log=_on_sentinel_log,
+        poll_interval=1.5,
+        recursive=True,
+        max_files=5000,
+    )
+    sentinel.start()
+    _DRIVE_SENTINELS[key] = sentinel
+    push_system_log("INFO", f"Recursive Drive Sentinel armed on {drv}")
+    return True
+
+
 def stop_default_sentinel():
     global _SENTINEL, _SCANNING
     if _SENTINEL:
         try:
             _SENTINEL.stop()
+        except Exception:
+            pass
+    for s in _DRIVE_SENTINELS.values():
+        try:
+            s.stop()
         except Exception:
             pass
     _SCANNING = False
@@ -285,6 +323,10 @@ def _ensure_initial_scan():
             except Exception as e:
                 push_system_log("WARN", f"Initial Desktop scan note: {e}")
         start_default_sentinel(str(desktop) if desktop.exists() else None)
+        for drv_info in drives:
+            drv_dev = drv_info.get("device", "")
+            if drv_dev:
+                ensure_drive_sentinel(drv_dev)
 
 
 @router.get("/overview")
@@ -477,6 +519,7 @@ def select_drive(req: DriveSelectRequest):
     if not os.path.exists(drv):
         raise HTTPException(status_code=404, detail=f"Drive not found: {drv}")
     _SELECTED_DRIVE = drv
+    ensure_drive_sentinel(drv)
     push_system_log("INFO", f"Selected active drive: {drv}")
     return {"status": "ok", "selectedDrive": _SELECTED_DRIVE}
 
@@ -490,6 +533,7 @@ def run_real_scan(req: ScanRequest):
         if not drv.endswith("\\"):
             drv += "\\"
         _SELECTED_DRIVE = drv
+        ensure_drive_sentinel(drv)
         push_system_log("INFO", f"Scanning drive {drv} for files & recoverable sectors...")
         data = _scan_drive_safe(drv)
         _LAST_SCAN_DURATION = max(0.02, time.time() - t0)
@@ -525,6 +569,10 @@ def toggle_sentinel(req: SentinelToggleRequest):
         stop_default_sentinel()
         return {"active": False, "directory": _SENTINEL_DIR}
     ok = start_default_sentinel(_SENTINEL_DIR)
+    for drv_info in get_real_drives():
+        drv_dev = drv_info.get("device", "")
+        if drv_dev:
+            ensure_drive_sentinel(drv_dev)
     return {"active": ok, "directory": _SENTINEL_DIR}
 
 
@@ -583,6 +631,37 @@ def get_real_vault():
             "status": v.get("status", "protected"),
             "restored": v.get("status") == "restored",
         })
+
+    # Include any deleted files sitting in Windows Recycle Bin across all drives (C:\, D:\, etc.)
+    try:
+        from backend.recovery.recycle_bin import WindowsRecycleBin
+        seen_paths = {
+            os.path.normpath(os.path.join(it["directory"], it["name"])).lower()
+            for it in items
+        }
+        for rb in WindowsRecycleBin.get_all_deleted_items():
+            if _is_temporary_file(rb.name, Path(rb.name).suffix, rb.original_location):
+                continue
+            full_rb = os.path.normpath(os.path.join(rb.original_location or "", rb.name)).lower()
+            if full_rb in seen_paths:
+                continue
+            seen_paths.add(full_rb)
+            ext = Path(rb.name).suffix.lower().lstrip(".")
+            items.append({
+                "id": f"rb::{rb.physical_path or full_rb}",
+                "name": rb.name,
+                "directory": rb.original_location or "Recycle Bin",
+                "kind": _ext_to_kind(ext),
+                "bytes": 0,
+                "sealedAt": rb.deleted_date or "Recycle Bin",
+                "lastModified": time.time(),
+                "hash": "recyclebin",
+                "status": "deleted",
+                "restored": False,
+            })
+    except Exception:
+        pass
+
     items.sort(key=lambda x: -x["lastModified"])
     return {"items": items, "hiddenTempCount": hidden_temp}
 

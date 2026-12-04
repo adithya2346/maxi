@@ -197,6 +197,27 @@ class FolderVault:
             return None
 
     @classmethod
+    def mark_deleted(cls, full_path: str) -> bool:
+        """Mark a vaulted file entry as deleted when a live deletion is intercepted."""
+        try:
+            key = str(Path(full_path).resolve()).lower()
+        except Exception:
+            key = os.path.normpath(full_path).lower()
+        idx = cls.load_index()
+        entry = idx.get(key)
+        if not entry:
+            norm_target = os.path.normpath(full_path).lower()
+            for k, v in idx.items():
+                if os.path.normpath(v.get("full_path", k)).lower() == norm_target:
+                    entry = v
+                    break
+        if entry and entry.get("status") != "deleted":
+            entry["status"] = "deleted"
+            cls.save_index(idx, force=True)
+            return True
+        return False
+
+    @classmethod
     def find_in_vault(cls, filename: str, directory: Optional[str] = None) -> List[Dict[str, Any]]:
         idx = cls.load_index()
         matches = []
@@ -279,6 +300,13 @@ class AutoRecoverySentinel:
     When a deleted file event is detected, it automatically restores the file
     back into the laptop folder and alerts the application.
     """
+    _SKIP_DIRS = {
+        "windows", "program files", "program files (x86)", "programdata",
+        "$recycle.bin", "system volume information", "recovery", "perflogs",
+        "node_modules", ".git", "__pycache__", "appdata", "msocache",
+        "venv", ".venv",
+    }
+
     def __init__(
         self,
         directory: str,
@@ -287,7 +315,9 @@ class AutoRecoverySentinel:
         on_deletion: Optional[Callable[[Dict[str, Any]], None]] = None,
         on_recovery: Optional[Callable[[Dict[str, Any]], None]] = None,
         on_log: Optional[Callable[[str], None]] = None,
-        poll_interval: float = 1.0
+        poll_interval: float = 1.0,
+        recursive: bool = False,
+        max_files: int = 5000,
     ):
         self.directory = Path(directory)
         self.target_filename = target_filename.strip().lower()
@@ -296,11 +326,14 @@ class AutoRecoverySentinel:
         self.on_recovery = on_recovery
         self.on_log = on_log
         self.poll_interval = max(0.5, poll_interval)
+        self.recursive = recursive
+        self.max_files = max_files
 
         self._running = False
         self._stop_event = threading.Event()
+        self._ready_event = threading.Event()
         self._thread: Optional[threading.Thread] = None
-        self._known_files: Dict[str, float] = {}  # filename -> mtime
+        self._known_files: Dict[str, float] = {}  # filename (or full_path if recursive) -> mtime
 
     def log(self, message: str):
         if self.on_log:
@@ -317,10 +350,12 @@ class AutoRecoverySentinel:
 
         self._running = True
         self._stop_event.clear()
+        self._ready_event.clear()
         self._refresh_known_files(initial=False)
         self._thread = threading.Thread(target=self._monitor_loop, daemon=True)
         self._thread.start()
-        self.log(f"🛡️ [SENTINEL ACTIVE] Monitoring directory: {self.directory.name} (Filter: {self.target_filename})")
+        self._ready_event.wait(timeout=0.5)
+        self.log(f"🛡️ [SENTINEL ACTIVE] Monitoring directory: {self.directory.name or str(self.directory)} (Filter: {self.target_filename})")
 
     def stop(self):
         self._running = False
@@ -334,23 +369,54 @@ class AutoRecoverySentinel:
         """Wait efficiently without busy-looping or CPU burning until sentinel is stopped."""
         return self._stop_event.wait(timeout)
 
+    def _iter_scandir(self):
+        """Yield os.DirEntry for files in self.directory (recursively if self.recursive)."""
+        if not self.recursive:
+            with os.scandir(self.directory) as it:
+                for entry in it:
+                    if entry.is_file(follow_symlinks=False):
+                        yield entry
+            return
+
+        stack = [str(self.directory)]
+        count = 0
+        while stack and count < self.max_files:
+            cur = stack.pop()
+            try:
+                with os.scandir(cur) as it:
+                    for entry in it:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                dname = entry.name.lower()
+                                if dname in self._SKIP_DIRS or dname.startswith("$"):
+                                    continue
+                                stack.append(entry.path)
+                            elif entry.is_file(follow_symlinks=False):
+                                count += 1
+                                yield entry
+                                if count >= self.max_files:
+                                    return
+                        except Exception:
+                            continue
+            except Exception:
+                continue
+
     def _refresh_known_files(self, initial: bool = False):
         try:
             current_files = {}
-            with os.scandir(self.directory) as it:
-                for entry in it:
-                    if entry.is_file():
-                        fn = entry.name
-                        fn_l = fn.lower()
-                        if fn_l.startswith("~$") or fn_l.startswith(".~") or fn_l.endswith((".tmp", ".crdownload", ".part", ".lock")):
-                            continue
-                        try:
-                            st = entry.stat()
-                            current_files[fn] = st.st_mtime
-                            if initial:
-                                FolderVault.store_file(Path(entry.path))
-                        except Exception:
-                            continue
+            for entry in self._iter_scandir():
+                fn = entry.name
+                fn_l = fn.lower()
+                if fn_l.startswith("~$") or fn_l.startswith(".~") or fn_l.endswith((".tmp", ".crdownload", ".part", ".lock")):
+                    continue
+                try:
+                    st = entry.stat()
+                    key = os.path.normpath(entry.path) if self.recursive else fn
+                    current_files[key] = st.st_mtime
+                    if initial:
+                        FolderVault.store_file(Path(entry.path))
+                except Exception:
+                    continue
             self._known_files = current_files
             if initial:
                 FolderVault.flush_index()
@@ -368,29 +434,38 @@ class AutoRecoverySentinel:
             return
 
         current_files = {}
-        with os.scandir(self.directory) as it:
-            for entry in it:
-                if entry.is_file():
-                    fn = entry.name
-                    fn_l = fn.lower()
-                    if fn_l.startswith("~$") or fn_l.startswith(".~") or fn_l.endswith((".tmp", ".crdownload", ".part", ".lock")):
-                        continue
-                    try:
-                        st = entry.stat()
-                        current_files[fn] = st.st_mtime
-                        # If a new or modified file is saved, update vault silently
-                        if fn not in self._known_files or abs(self._known_files[fn] - st.st_mtime) > 0.001:
-                            FolderVault.store_file(Path(entry.path))
-                    except Exception:
-                        continue
+        for entry in self._iter_scandir():
+            fn = entry.name
+            fn_l = fn.lower()
+            if fn_l.startswith("~$") or fn_l.startswith(".~") or fn_l.endswith((".tmp", ".crdownload", ".part", ".lock")):
+                continue
+            try:
+                st = entry.stat()
+                key = os.path.normpath(entry.path) if self.recursive else fn
+                current_files[key] = st.st_mtime
+                # If a new or modified file is saved, update vault silently
+                if key not in self._known_files or abs(self._known_files[key] - st.st_mtime) > 0.001:
+                    FolderVault.store_file(Path(entry.path))
+            except Exception:
+                continue
 
         # Detect deleted files: existed previously, now gone!
-        deleted_names = set(self._known_files.keys()) - set(current_files.keys())
+        deleted_keys = set(self._known_files.keys()) - set(current_files.keys())
 
-        for d_name in deleted_names:
+        for d_key in deleted_keys:
+            if self.recursive:
+                full_path = d_key
+                d_name = os.path.basename(full_path)
+                parent_dir = os.path.dirname(full_path)
+            else:
+                d_name = d_key
+                parent_dir = str(self.directory)
+                full_path = str(self.directory / d_name)
+
             if self._matches_target(d_name):
+                FolderVault.mark_deleted(full_path)
                 # Gather metadata from vault
-                matches = FolderVault.find_in_vault(d_name, str(self.directory))
+                matches = FolderVault.find_in_vault(d_name, parent_dir)
                 v_entry = matches[-1] if matches else {}
                 ext = Path(d_name).suffix.lower()
                 is_photo = ext in (".jpg", ".jpeg", ".png", ".bmp", ".webp", ".gif")
@@ -398,8 +473,8 @@ class AutoRecoverySentinel:
 
                 del_info = {
                     "name": d_name,
-                    "directory": str(self.directory),
-                    "full_path": str(self.directory / d_name),
+                    "directory": parent_dir,
+                    "full_path": full_path,
                     "size": v_entry.get("size", 0),
                     "extension": ext.lstrip("."),
                     "is_photo": is_photo,
@@ -408,7 +483,7 @@ class AutoRecoverySentinel:
                     "status": "deleted"
                 }
 
-                self.log(f"⚠️ [DELETION DETECTED] {file_type_desc} '{d_name}' was deleted from '{self.directory}'!")
+                self.log(f"⚠️ [DELETION DETECTED] {file_type_desc} '{d_name}' was deleted from '{parent_dir}'!")
                 if self.on_deletion:
                     self.on_deletion(del_info)
 
@@ -439,7 +514,7 @@ class AutoRecoverySentinel:
                 )
                 change_handle = win32file.FindFirstChangeNotification(
                     str(self.directory),
-                    False,
+                    self.recursive,
                     flags
                 )
                 use_win32 = True
@@ -447,6 +522,7 @@ class AutoRecoverySentinel:
                 use_win32 = False
                 change_handle = None
 
+        self._ready_event.set()
         try:
             if use_win32 and change_handle:
                 self._monitor_loop_win32(change_handle)
@@ -464,6 +540,7 @@ class AutoRecoverySentinel:
         import win32file
         import win32event
 
+        timeout_ticks = 0
         while self._running:
             try:
                 # Kernel wait consumes 0.0% CPU and zero power
@@ -471,6 +548,7 @@ class AutoRecoverySentinel:
                 if not self._running:
                     break
                 if res == win32event.WAIT_OBJECT_0:
+                    timeout_ticks = 0
                     try:
                         win32file.FindNextChangeNotification(change_handle)
                     except Exception:
@@ -479,8 +557,12 @@ class AutoRecoverySentinel:
                     time.sleep(0.1)
                     self._scan_and_process_changes()
                 elif res == win32event.WAIT_TIMEOUT:
+                    timeout_ticks += 1
                     if not self.directory.exists():
                         self._stop_event.wait(1.5)
+                    elif timeout_ticks >= 3:
+                        timeout_ticks = 0
+                        self._scan_and_process_changes()
             except Exception as e:
                 self.log(f"⚠️ [MONITOR WARNING] {str(e)}")
                 if self._stop_event.wait(1.5):
