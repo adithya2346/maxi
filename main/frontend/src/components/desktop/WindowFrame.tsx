@@ -19,7 +19,7 @@ export function WindowFrame({ children }: { children: ReactNode }) {
   return (
     <div className="hud-grid flex h-screen w-screen items-center justify-center bg-void p-3">
       <div className="relative flex h-full w-full flex-col overflow-hidden border border-hud-line bg-background panel-glow">
-        <header className="flex h-8 shrink-0 items-center justify-between border-b border-hud-line bg-panel-strong/60 pl-3 select-none">
+        <header className="pywebview-drag-region flex h-8 shrink-0 items-center justify-between border-b border-hud-line bg-panel-strong/60 pl-3 select-none">
           <div className="flex min-w-0 items-center gap-2">
             <Shield className="h-4 w-4 shrink-0 text-primary" />
             <span className="truncate font-display text-[11px] font-bold tracking-[0.3em] text-primary text-glow">
@@ -30,13 +30,20 @@ export function WindowFrame({ children }: { children: ReactNode }) {
             </span>
           </div>
           <div className="flex h-full items-center">
-            {[Minus, Square, X].map((Icon, i) => (
-              <span
-                key={i}
+            {[
+              { Icon: Minus, action: "minimize", label: "Minimize" },
+              { Icon: Square, action: "toggle_maximize", label: "Maximize" },
+              { Icon: X, action: "close", label: "Close" },
+            ].map(({ Icon, action, label }, i) => (
+              <button
+                key={label}
+                type="button"
+                aria-label={label}
+                onClick={() => (window as unknown as { pywebview?: { api?: Record<string, () => void> } }).pywebview?.api?.[action]?.()}
                 className={`flex h-full w-10 items-center justify-center text-muted-foreground transition-colors ${i === 2 ? "hover:bg-destructive hover:text-destructive-foreground" : "hover:bg-primary/10 hover:text-primary"}`}
               >
                 <Icon className="h-3 w-3" />
-              </span>
+              </button>
             ))}
           </div>
         </header>
