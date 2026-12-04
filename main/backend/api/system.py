@@ -4,6 +4,7 @@ Replaces all frontend demo/mock data with live data from the user's laptop.
 """
 import os
 import sys
+import json
 import time
 import ctypes
 import shutil
@@ -20,6 +21,7 @@ from backend.recovery.folder_sentinel import (
     FolderAnalyzer,
     AutoRecoverySentinel,
     FolderVault,
+    VAULT_DIR,
     recover_target_file,
 )
 
@@ -35,7 +37,35 @@ _SELECTED_DRIVE: str = "C:\\"
 _SCANNING: bool = True
 _RECOVERED_COUNT: int = 0
 _RECOVERED_FILES: List[Dict[str, Any]] = []
-_PENDING_DELETIONS: List[Dict[str, Any]] = []
+_PENDING_FILE = VAULT_DIR / "pending_deletions.json"
+
+
+def _load_pending_deletions() -> List[Dict[str, Any]]:
+    if _PENDING_FILE.exists():
+        try:
+            with open(_PENDING_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                if isinstance(data, list):
+                    return data[:50]
+        except Exception:
+            pass
+    return []
+
+
+def _save_pending_deletions_unlocked():
+    try:
+        tmp = _PENDING_FILE.with_suffix(".tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(_PENDING_DELETIONS, f, indent=2)
+        if os.name == "nt" and _PENDING_FILE.exists():
+            os.replace(tmp, _PENDING_FILE)
+        else:
+            tmp.replace(_PENDING_FILE)
+    except Exception:
+        pass
+
+
+_PENDING_DELETIONS: List[Dict[str, Any]] = _load_pending_deletions()
 _LAST_SCAN_DURATION: float = 0.15
 
 
@@ -99,8 +129,9 @@ def _on_sentinel_deletion(del_info: Dict[str, Any]):
             "size": int(del_info.get("size", 0) or 0),
             "detectedAt": _now_clock(),
         })
-        if len(_PENDING_DELETIONS) > 20:
-            del _PENDING_DELETIONS[20:]
+        if len(_PENDING_DELETIONS) > 50:
+            del _PENDING_DELETIONS[50:]
+        _save_pending_deletions_unlocked()
     push_system_log("WARN", f"Deletion intercepted: {fn} ({del_info.get('size', 0):,} B) — ready to recover")
 
 
@@ -702,6 +733,7 @@ def restore_from_vault(req: RestoreRequest):
                 and os.path.normpath(d.get("directory", "")) == os.path.normpath(req.directory)
             )
         ]
+        _save_pending_deletions_unlocked()
 
     _RECOVERED_COUNT += 1
     push_system_log("NEURAL", f"Restored '{req.name}' -> {res.get('restored_to', req.directory)}")
@@ -716,6 +748,7 @@ class DismissDeletionRequest(BaseModel):
 def dismiss_deletion_notification(req: DismissDeletionRequest):
     with _LOG_LOCK:
         _PENDING_DELETIONS[:] = [d for d in _PENDING_DELETIONS if d.get("id") != req.id]
+        _save_pending_deletions_unlocked()
     return {"status": "dismissed"}
 
 
