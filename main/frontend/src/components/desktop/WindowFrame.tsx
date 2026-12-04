@@ -1,0 +1,74 @@
+import type { ReactNode } from "react";
+import { Link } from "@tanstack/react-router";
+import { Activity, Archive, Eye, FileCheck2, Minus, ScanSearch, Shield, Square, Wrench, X } from "lucide-react";
+
+import { useAegis, useElapsed } from "@/lib/aegis-store";
+
+const NAV = [
+  { to: "/", label: "Deep Scan", icon: ScanSearch },
+  { to: "/sentinel", label: "Sentinel", icon: Eye },
+  { to: "/vault", label: "Vault", icon: Archive },
+  { to: "/repair", label: "Repair", icon: Wrench },
+  { to: "/evidence", label: "Evidence", icon: FileCheck2 },
+] as const;
+
+/** Desktop window chrome: title bar, icon rail, status bar. Gold on black. */
+export function WindowFrame({ children }: { children: ReactNode }) {
+  const { scanning, progress, throughput } = useAegis();
+  const elapsed = useElapsed();
+  return (
+    <div className="hud-grid flex h-screen w-screen items-center justify-center bg-void p-3">
+      <div className="relative flex h-full w-full flex-col overflow-hidden border border-hud-line bg-background panel-glow">
+        <header className="flex h-8 shrink-0 items-center justify-between border-b border-hud-line bg-panel-strong/60 pl-3 select-none">
+          <div className="flex min-w-0 items-center gap-2">
+            <Shield className="h-4 w-4 shrink-0 text-primary" />
+            <span className="truncate font-display text-[11px] font-bold tracking-[0.3em] text-primary text-glow">
+              AEGIS
+            </span>
+            <span className="truncate text-[10px] uppercase tracking-[0.24em] text-muted-foreground">
+              Neural Recovery Engine
+            </span>
+          </div>
+          <div className="flex h-full items-center">
+            {[Minus, Square, X].map((Icon, i) => (
+              <span
+                key={i}
+                className={`flex h-full w-10 items-center justify-center text-muted-foreground transition-colors ${i === 2 ? "hover:bg-destructive hover:text-destructive-foreground" : "hover:bg-primary/10 hover:text-primary"}`}
+              >
+                <Icon className="h-3 w-3" />
+              </span>
+            ))}
+          </div>
+        </header>
+        <div className="flex min-h-0 flex-1">
+          <nav className="flex w-14 shrink-0 flex-col items-center gap-1 border-r border-hud-line bg-sidebar py-2">
+            {NAV.map(({ to, label, icon: Icon }) => (
+              <Link
+                key={to}
+                to={to}
+                aria-label={label}
+                title={label}
+                activeOptions={{ exact: true }}
+                className="flex h-10 w-10 items-center justify-center border border-transparent text-muted-foreground transition-colors hover:text-primary"
+                activeProps={{ className: "!border-hud-line bg-primary/10 !text-primary" }}
+              >
+                <Icon className="h-4 w-4" />
+              </Link>
+            ))}
+          </nav>
+          <main className="min-h-0 min-w-0 flex-1 overflow-auto p-2">{children}</main>
+        </div>
+        <footer className="flex h-6 shrink-0 items-center gap-4 border-t border-hud-line bg-panel-strong/60 px-3 text-[9.5px] uppercase tracking-[0.16em] text-muted-foreground">
+          <span className="flex items-center gap-1.5">
+            <Activity className={`h-3 w-3 ${scanning ? "text-signal-cool animate-pulse-soft" : "text-muted-foreground"}`} />
+            {scanning ? "Scanning" : "Idle"}
+          </span>
+          <span>Progress <b className="tabular text-primary">{progress.toFixed(1)}%</b></span>
+          <span>Speed <b className="tabular text-signal-cool">{Math.round(throughput)} MB/s</b></span>
+          <span>Elapsed <b className="tabular text-primary">{elapsed}</b></span>
+          <span className="ml-auto">Core <b className="text-signal-cool">Online</b> · Fabricated bytes <b className="text-primary">0</b></span>
+        </footer>
+      </div>
+    </div>
+  );
+}
