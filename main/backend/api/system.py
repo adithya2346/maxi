@@ -33,6 +33,7 @@ _SENTINEL_DIR: str = str(Path.home() / "Desktop")
 _SCANNING: bool = True
 _RECOVERED_COUNT: int = 0
 _RECOVERED_FILES: List[Dict[str, Any]] = []
+_PENDING_DELETIONS: List[Dict[str, Any]] = []
 _LAST_SCAN_DURATION: float = 0.15
 
 
@@ -68,7 +69,26 @@ def _on_sentinel_log(msg: str):
 
 def _on_sentinel_deletion(del_info: Dict[str, Any]):
     fn = del_info.get("name", "unknown")
-    push_system_log("WARN", f"Deletion intercepted: {fn} ({del_info.get('size', 0):,} B) — available in Vault")
+    directory = del_info.get("directory", _SENTINEL_DIR)
+    full_path = del_info.get("full_path") or os.path.join(directory, fn)
+    entry_id = f"{os.path.normpath(full_path)}::{int(time.time() * 1000)}"
+    with _LOG_LOCK:
+        # Deduplicate active notifications for the same file path
+        _PENDING_DELETIONS[:] = [
+            d for d in _PENDING_DELETIONS
+            if os.path.normpath(d.get("full_path", "")) != os.path.normpath(full_path)
+        ]
+        _PENDING_DELETIONS.insert(0, {
+            "id": entry_id,
+            "name": fn,
+            "directory": directory,
+            "full_path": full_path,
+            "size": int(del_info.get("size", 0) or 0),
+            "detectedAt": _now_clock(),
+        })
+        if len(_PENDING_DELETIONS) > 20:
+            del _PENDING_DELETIONS[20:]
+    push_system_log("WARN", f"Deletion intercepted: {fn} ({del_info.get('size', 0):,} B) — ready to recover")
 
 
 def _on_sentinel_recovery(rec_info: Dict[str, Any]):
@@ -348,12 +368,14 @@ def get_system_overview():
 
     with _LOG_LOCK:
         logs_copy = list(_LIVE_LOGS[-80:])
+        pending_copy = list(_PENDING_DELETIONS)
 
     return {
         "scanning": _SCANNING and bool(_SENTINEL and _SENTINEL.is_active()),
         "sentinelDir": _SENTINEL_DIR,
         "drives": drives,
         "watchedFolders": watched,
+        "pendingDeletions": pending_copy,
         "stats": {
             "progress": 100.0 if total_files > 0 else 0.0,
             "diskUsedPct": disk_pct,
@@ -494,9 +516,29 @@ def restore_from_vault(req: RestoreRequest):
     if updated:
         FolderVault.save_index(idx, force=True)
 
+    with _LOG_LOCK:
+        _PENDING_DELETIONS[:] = [
+            d for d in _PENDING_DELETIONS
+            if not (
+                d.get("name") == req.name
+                and os.path.normpath(d.get("directory", "")) == os.path.normpath(req.directory)
+            )
+        ]
+
     _RECOVERED_COUNT += 1
     push_system_log("NEURAL", f"Restored '{req.name}' -> {res.get('restored_to', req.directory)}")
     return {"status": "restored", "result": res}
+
+
+class DismissDeletionRequest(BaseModel):
+    id: str
+
+
+@router.post("/deletions/dismiss")
+def dismiss_deletion_notification(req: DismissDeletionRequest):
+    with _LOG_LOCK:
+        _PENDING_DELETIONS[:] = [d for d in _PENDING_DELETIONS if d.get("id") != req.id]
+    return {"status": "dismissed"}
 
 
 class DeleteVaultRequest(BaseModel):

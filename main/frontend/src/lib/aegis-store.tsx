@@ -39,6 +39,15 @@ export type HexRow = {
   file?: string;
 };
 
+export type PendingDeletion = {
+  id: string;
+  name: string;
+  directory: string;
+  full_path: string;
+  size: number;
+  detectedAt: string;
+};
+
 export type EngineState = {
   scanning: boolean;
   sentinelDir: string;
@@ -53,6 +62,7 @@ export type EngineState = {
   elapsedSeconds: number;
   drives: Drive[];
   watchedFolders: WatchedFolder[];
+  pendingDeletions: PendingDeletion[];
   confidence: ConfidenceRow[];
   logs: LogLine[];
   recovered: RecoveredFile[];
@@ -73,6 +83,7 @@ const EMPTY_STATE: EngineState = {
   elapsedSeconds: 0,
   drives: [],
   watchedFolders: [],
+  pendingDeletions: [],
   confidence: [
     { kind: "document", label: "Documents", value: 0, count: 0 },
     { kind: "image", label: "Images", value: 0, count: 0 },
@@ -92,6 +103,7 @@ type EngineApi = EngineState & {
   refreshNow: () => Promise<void>;
   scanFolder: (directory?: string) => Promise<void>;
   toggleFolderSentinel: (directory: string) => Promise<void>;
+  dismissDeletion: (id: string) => Promise<void>;
   addRecovered: (file: RecoveredFile) => void;
   pushLog: (level: LogLevel, message: string) => void;
 };
@@ -133,6 +145,7 @@ export function AegisProvider({ children }: { children: ReactNode }) {
         throughput: Number(data.stats?.throughputMb ?? 0),
         drives: Array.isArray(data.drives) ? data.drives : prev.drives,
         watchedFolders: Array.isArray(data.watchedFolders) ? data.watchedFolders : prev.watchedFolders,
+        pendingDeletions: Array.isArray(data.pendingDeletions) ? data.pendingDeletions : prev.pendingDeletions,
         confidence: Array.isArray(data.confidence) ? data.confidence : prev.confidence,
         logs: Array.isArray(data.logs) ? data.logs : prev.logs,
         recovered: Array.isArray(data.recentFiles) ? data.recentFiles : prev.recovered,
@@ -189,6 +202,21 @@ export function AegisProvider({ children }: { children: ReactNode }) {
     [fetchOverview],
   );
 
+  const dismissDeletion = useCallback(
+    async (id: string) => {
+      setState((prev) => ({
+        ...prev,
+        pendingDeletions: prev.pendingDeletions.filter((d) => d.id !== id),
+      }));
+      await fetch("/api/system/deletions/dismiss", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id }),
+      }).catch(() => {});
+    },
+    [],
+  );
+
   const resetScan = useCallback(() => {
     void scanFolder();
   }, [scanFolder]);
@@ -222,10 +250,11 @@ export function AegisProvider({ children }: { children: ReactNode }) {
       refreshNow: fetchOverview,
       scanFolder,
       toggleFolderSentinel,
+      dismissDeletion,
       addRecovered,
       pushLog,
     }),
-    [state, toggleScan, resetScan, fetchOverview, scanFolder, toggleFolderSentinel, addRecovered, pushLog],
+    [state, toggleScan, resetScan, fetchOverview, scanFolder, toggleFolderSentinel, dismissDeletion, addRecovered, pushLog],
   );
 
   return <AegisContext.Provider value={value}>{children}</AegisContext.Provider>;

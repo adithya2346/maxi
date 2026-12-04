@@ -3,6 +3,7 @@ import { Link, useRouter } from "@tanstack/react-router";
 import { Activity, Archive, FileCheck2, Minus, RefreshCw, ScanSearch, Shield, Square, Wrench, X } from "lucide-react";
 
 import { useAegis, useElapsed } from "@/lib/aegis-store";
+import { DeletionRecoveryOverlay } from "./DeletionRecoveryOverlay";
 
 const NAV = [
   { to: "/", label: "Deep Scan", icon: ScanSearch },
@@ -92,7 +93,10 @@ export function WindowFrame({ children }: { children: ReactNode }) {
               </Link>
             ))}
           </nav>
-          <main className="min-h-0 min-w-0 flex-1 overflow-auto p-2">{children}</main>
+          <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+            <DeletionRecoveryOverlay />
+            <div className="min-h-0 flex-1 overflow-auto p-2">{children}</div>
+          </main>
         </div>
         <footer className="flex h-6 shrink-0 items-center gap-4 border-t border-hud-line bg-panel-strong/60 px-3 text-[9.5px] uppercase tracking-[0.16em] text-muted-foreground">
           <span className="flex items-center gap-1.5">
