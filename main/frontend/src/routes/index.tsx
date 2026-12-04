@@ -1,5 +1,6 @@
+import { useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { Database, FileArchive, FileText, Film, Image, Music, Pause, Play, RotateCcw } from "lucide-react";
+import { Database, FileArchive, FileText, Film, HardDrive, Image, Music, Pause, Play, RotateCcw } from "lucide-react";
 
 import { ConfidenceMeter } from "@/components/hud/ConfidenceMeter";
 import { NeuralCore } from "@/components/hud/NeuralCore";
@@ -28,6 +29,17 @@ const LEVEL_TONE: Record<string, string> = {
 function DeepScan() {
   const s = useAegis();
   const elapsed = useElapsed();
+  const [scanningDrive, setScanningDrive] = useState<string | null>(null);
+
+  const handleScanDrive = async (driveDevice: string) => {
+    const drv = driveDevice.endsWith("\\") ? driveDevice : `${driveDevice}\\`;
+    setScanningDrive(drv);
+    try {
+      await s.scanDrive(drv);
+    } finally {
+      setScanningDrive(null);
+    }
+  };
 
   return (
     <div className="grid min-h-[640px] grid-cols-[minmax(0,1fr)] gap-2 lg:h-full lg:grid-cols-[230px_minmax(0,1fr)_240px] lg:grid-rows-[auto_minmax(0,1fr)_190px]">
@@ -39,20 +51,66 @@ function DeepScan() {
         <StatCard label="Elapsed" value={elapsed} sub={s.scanning ? "sentinel active" : "sentinel paused"} values={SPARKS["recoverable"] ?? []} tone="cool" />
       </div>
 
-      <Panel label="Drives & volumes" bodyClassName="space-y-1.5 overflow-auto p-2">
+      <Panel
+        label="Drives & volumes"
+        right={
+          <button
+            type="button"
+            disabled={scanningDrive !== null}
+            onClick={() => void handleScanDrive(s.selectedDrive || "C:\\")}
+            className="border border-hud-line bg-primary/10 px-2 py-0.5 text-[8.5px] uppercase tracking-[0.14em] text-primary hover:bg-primary/20 disabled:opacity-50"
+          >
+            {scanningDrive ? "Scanning..." : `Scan ${s.selectedDrive.replace("\\", "")}`}
+          </button>
+        }
+        bodyClassName="space-y-1.5 overflow-auto p-2"
+      >
         {s.drives.length === 0 ? (
           <p className="text-[10px] text-muted-foreground">Detecting local volumes...</p>
         ) : (
-          s.drives.map((d) => (
-            <div key={d.id} className="border border-hud-line/50 bg-void/40 px-2 py-1.5">
-              <div className="flex justify-between gap-2 text-[10px]">
-                <span className="truncate text-foreground">{d.device} · {d.name}</span>
-                <span className={d.status === "SCANNING" ? "text-signal-cool" : "text-muted-foreground"}>{d.status}</span>
+          s.drives.map((d) => {
+            const drvRoot = d.device.endsWith("\\") ? d.device : `${d.device}\\`;
+            const isSelected =
+              s.selectedDrive.replace(/\\+$/, "").toUpperCase() ===
+              d.device.replace(/\\+$/, "").toUpperCase();
+            const isScanningThis = scanningDrive === drvRoot;
+            return (
+              <div
+                key={d.id}
+                onClick={() => void s.selectDrive(drvRoot)}
+                className={`cursor-pointer border px-2 py-1.5 transition-colors ${
+                  isSelected
+                    ? "border-primary bg-primary/10"
+                    : "border-hud-line/50 bg-void/40 hover:border-hud-line"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 text-[10px]">
+                  <span className="flex min-w-0 items-center gap-1.5 truncate text-foreground">
+                    <HardDrive className={`h-3 w-3 shrink-0 ${isSelected ? "text-primary" : "text-muted-foreground"}`} />
+                    <span className="truncate">{d.device} · {d.name}</span>
+                  </span>
+                  <span className={isSelected ? "text-primary font-bold" : "text-muted-foreground"}>
+                    {isScanningThis ? "SCANNING" : isSelected ? "SELECTED" : d.status}
+                  </span>
+                </div>
+                <Meter value={(d.usedBytes / Math.max(1, d.capacityBytes)) * 100} className="mt-1" />
+                <div className="mt-1 flex items-center justify-between gap-1 text-[8.5px] text-muted-foreground">
+                  <span>{d.filesystem} · {formatBytes(d.usedBytes)} / {formatBytes(d.capacityBytes)}</span>
+                  <button
+                    type="button"
+                    disabled={scanningDrive !== null}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void handleScanDrive(drvRoot);
+                    }}
+                    className="border border-hud-line/70 px-1.5 py-0.5 text-[8px] uppercase tracking-[0.12em] text-signal-cool hover:bg-signal/15 disabled:opacity-50"
+                  >
+                    {isScanningThis ? "..." : "Scan"}
+                  </button>
+                </div>
               </div>
-              <Meter value={(d.usedBytes / Math.max(1, d.capacityBytes)) * 100} className="mt-1" />
-              <span className="text-[9px] text-muted-foreground">{d.filesystem} · {formatBytes(d.usedBytes)} / {formatBytes(d.capacityBytes)}</span>
-            </div>
-          ))
+            );
+          })
         )}
 
         <div className="mt-2 border-t border-hud-line/60 pt-2">

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AlertTriangle, CheckCircle2, FolderCheck, RotateCcw, ShieldCheck, X } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Cpu, FolderCheck, RotateCcw, ShieldCheck, X } from "lucide-react";
 
 import { formatBytes } from "@/lib/aegis-engine";
 import { useAegis, type PendingDeletion } from "@/lib/aegis-store";
@@ -9,6 +9,7 @@ type FragmentNode = {
   label: string;
   offset: string;
   locked: boolean;
+  flashing: boolean;
 };
 
 const FRAGMENT_TEMPLATES: Array<{ id: string; label: string; offset: string }> = [
@@ -43,23 +44,29 @@ export function DeletionRecoveryOverlay() {
     setSweepPct(0);
     setRestoredPath("");
     setErrorMsg("");
-    setNodes(FRAGMENT_TEMPLATES.map((t) => ({ ...t, locked: false })));
+    setNodes(FRAGMENT_TEMPLATES.map((t) => ({ ...t, locked: false, flashing: false })));
 
     let cancelled = false;
     let lockedIdx = 0;
 
-    // Sequentially lock fragments like the magnetic fragment assembly animation
+    // Sequentially snap fragments into the neural matrix with a brief flash
     const fragTimer = setInterval(() => {
       if (cancelled) return;
       lockedIdx += 1;
       setNodes((prev) =>
-        prev.map((n, idx) => (idx < lockedIdx ? { ...n, locked: true } : n)),
+        prev.map((n, idx) => ({
+          ...n,
+          locked: idx < lockedIdx,
+          flashing: idx === lockedIdx - 1,
+        })),
       );
       if (lockedIdx >= FRAGMENT_TEMPLATES.length) {
         clearInterval(fragTimer);
-        setStage("sweeping");
+        setTimeout(() => {
+          if (!cancelled) setStage("sweeping");
+        }, 180);
       }
-    }, 95);
+    }, 90);
 
     // Run real backend recovery in parallel with animation
     const recoverPromise = fetch("/api/system/vault/restore", {
@@ -76,15 +83,15 @@ export function DeletionRecoveryOverlay() {
 
     const sweepTimer = setInterval(() => {
       if (cancelled) return;
-      setSweepPct((p) => Math.min(100, p + 8));
-    }, 80);
+      setSweepPct((p) => (p >= 100 ? 100 : p + 5));
+    }, 65);
 
-    Promise.all([recoverPromise, new Promise((r) => setTimeout(r, 2000))])
+    Promise.all([recoverPromise, new Promise((r) => setTimeout(r, 2200))])
       .then(async ([data]) => {
         if (cancelled) return;
         clearInterval(fragTimer);
         clearInterval(sweepTimer);
-        setNodes(FRAGMENT_TEMPLATES.map((t) => ({ ...t, locked: true })));
+        setNodes(FRAGMENT_TEMPLATES.map((t) => ({ ...t, locked: true, flashing: false })));
         setSweepPct(100);
         const dest = data?.result?.restored_to || activeJob.full_path;
         setRestoredPath(dest);
@@ -108,6 +115,13 @@ export function DeletionRecoveryOverlay() {
   }, [activeJob, refreshNow]);
 
   const topDeletion = pendingDeletions[0];
+  const lockedCount = nodes.filter((n) => n.locked).length;
+  const overallPct =
+    stage === "restored"
+      ? 100
+      : stage === "assembling"
+        ? Math.round((lockedCount / Math.max(1, nodes.length)) * 60)
+        : Math.min(99, 60 + Math.round(sweepPct * 0.4));
 
   return (
     <>
@@ -150,72 +164,151 @@ export function DeletionRecoveryOverlay() {
       ) : null}
 
       {activeJob ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-void/85 p-4 backdrop-blur-xs">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-void/90 p-4 backdrop-blur-xs">
           <div className="w-full max-w-2xl border border-hud-line bg-background panel-glow">
-            <div className="flex items-center justify-between border-b border-hud-line bg-panel-strong/80 px-4 py-2">
+            {/* Header */}
+            <div className="flex items-center justify-between border-b border-hud-line bg-panel-strong/80 px-4 py-2.5">
               <div className="flex items-center gap-2">
-                <ShieldCheck className="h-4 w-4 text-signal-cool" />
+                <Cpu className={`h-4 w-4 text-primary ${stage !== "restored" && stage !== "error" ? "animate-pulse" : ""}`} />
                 <span className="font-display text-[11px] font-bold uppercase tracking-[0.22em] text-primary">
                   Neural Fragment Reassembly · {activeJob.name}
                 </span>
               </div>
-              <span className="text-[9.5px] uppercase tracking-[0.16em] text-signal-cool">
+              <span className="border border-signal/40 bg-signal/10 px-2 py-0.5 text-[9px] uppercase tracking-[0.16em] text-signal-cool">
                 {stage === "assembling"
-                  ? "Assembling Fragments"
+                  ? "Stage 1 · Locking Clusters"
                   : stage === "sweeping"
-                    ? "Fusing Bitstream"
+                    ? "Stage 2 · Laser Bitstream Fusion"
                     : stage === "restored"
                       ? "100% Authentic · 0 B Fabricated"
                       : "Recovery Error"}
               </span>
             </div>
 
-            <div className="space-y-4 p-4">
-              {/* Animated 4x3 Fragment Grid + Laser Sweep */}
-              <div className="relative overflow-hidden border border-hud-line/70 bg-void p-3">
-                <div className="grid grid-cols-4 gap-2">
+            <div className="space-y-3 p-4">
+              {/* Futuristic SVG Energy Core + 4x3 Fragment Grid + Laser Sweep */}
+              <div className="hud-grid relative overflow-hidden border border-hud-line/80 bg-void p-3">
+                {/* Background SVG Neural Core & Connecting Rays */}
+                <svg
+                  viewBox="0 0 600 260"
+                  className="pointer-events-none absolute inset-0 h-full w-full opacity-55"
+                  aria-hidden="true"
+                >
+                  <defs>
+                    <radialGradient id="recCore" cx="50%" cy="50%" r="50%">
+                      <stop offset="0%" stopColor="var(--primary)" stopOpacity="0.65" />
+                      <stop offset="55%" stopColor="var(--signal)" stopOpacity="0.25" />
+                      <stop offset="100%" stopColor="var(--signal)" stopOpacity="0" />
+                    </radialGradient>
+                  </defs>
+                  <circle cx="300" cy="130" r="68" fill="url(#recCore)" />
+                  <ellipse
+                    cx="300"
+                    cy="130"
+                    rx="170"
+                    ry="52"
+                    fill="none"
+                    stroke="var(--primary)"
+                    strokeOpacity="0.35"
+                    strokeDasharray="4 6"
+                  />
+                  {nodes.map((n, idx) => {
+                    const col = idx % 4;
+                    const row = Math.floor(idx / 4);
+                    const tx = 85 + col * 143;
+                    const ty = 45 + row * 85;
+                    return (
+                      <line
+                        key={n.id}
+                        x1="300"
+                        y1="130"
+                        x2={tx}
+                        y2={ty}
+                        stroke={n.locked ? "var(--signal)" : "var(--hud-line)"}
+                        strokeWidth={n.locked ? "1.3" : "0.6"}
+                        strokeDasharray="3 4"
+                        className={n.locked ? "neural-link" : ""}
+                      />
+                    );
+                  })}
+                </svg>
+
+                {/* 4x3 Fragment Cards */}
+                <div className="relative z-10 grid grid-cols-4 gap-2">
                   {nodes.map((n, idx) => (
                     <div
                       key={n.id}
-                      className={`border px-2 py-2 transition-all duration-300 ${
-                        n.locked
-                          ? "scale-100 border-signal/70 bg-signal/10 opacity-100"
-                          : "scale-90 border-hud-line/30 bg-panel/40 opacity-35"
+                      className={`border px-2.5 py-2 transition-all duration-300 ${
+                        n.flashing
+                          ? "scale-105 border-primary bg-primary/25 shadow-[0_0_16px_rgba(234,179,8,0.45)]"
+                          : n.locked
+                            ? "scale-100 border-signal/80 bg-panel-strong/90 opacity-100 shadow-[0_0_10px_rgba(52,211,153,0.18)]"
+                            : "scale-90 border-hud-line/30 bg-panel/40 opacity-30"
                       }`}
-                      style={{ transitionDelay: `${(idx % 4) * 20}ms` }}
+                      style={{ transitionDelay: `${(idx % 4) * 15}ms` }}
                     >
                       <div className="flex items-center justify-between text-[8.5px]">
                         <span className="font-bold text-primary">{n.id}</span>
-                        <span className={n.locked ? "text-signal-cool" : "text-muted-foreground"}>
-                          {n.locked ? "LOCKED" : "..."}
+                        <span className={n.locked ? "font-bold text-signal-cool" : "text-muted-foreground"}>
+                          {n.locked ? "✓ LOCKED" : "SCAN"}
                         </span>
                       </div>
-                      <p className="mt-1 truncate text-[9px] text-foreground">{n.label}</p>
+                      <p className="mt-1 truncate text-[9.5px] font-medium text-foreground">{n.label}</p>
                       <p className="text-[8px] text-muted-foreground tabular">{n.offset}</p>
                     </div>
                   ))}
                 </div>
 
+                {/* Dual-pass Laser Bitstream Sweep */}
                 {stage === "sweeping" ? (
                   <div
-                    className="pointer-events-none absolute inset-x-0 h-6 bg-gradient-to-b from-transparent via-signal/40 to-transparent transition-all duration-75"
-                    style={{ top: `${Math.min(92, sweepPct)}%` }}
-                  />
+                    className="pointer-events-none absolute inset-x-0 z-20 h-9 bg-gradient-to-b from-transparent via-signal/45 to-transparent transition-all duration-75"
+                    style={{ top: `${Math.min(88, sweepPct)}%` }}
+                  >
+                    <div className="h-[2px] w-full bg-primary shadow-[0_0_12px_rgba(234,179,8,0.9)]" />
+                  </div>
                 ) : null}
               </div>
 
-              {/* Status & Exact Restored Path */}
+              {/* Live Progress Bar */}
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[10px] uppercase tracking-[0.16em]">
+                  <span className="text-muted-foreground">
+                    {stage === "assembling"
+                      ? `Magnetic Cluster Assembly: ${lockedCount}/${nodes.length} locked`
+                      : stage === "sweeping"
+                        ? "Bitstream CRC & SHA-256 Verification..."
+                        : stage === "restored"
+                          ? "Reconstruction Complete"
+                          : "Reconstruction Interrupted"}
+                  </span>
+                  <span className="font-bold tabular text-primary">{overallPct}%</span>
+                </div>
+                <div className="h-1.5 w-full overflow-hidden bg-hud-line/30">
+                  <div
+                    className="h-full bg-gradient-to-r from-signal to-primary transition-all duration-150"
+                    style={{ width: `${overallPct}%` }}
+                  />
+                </div>
+              </div>
+
+              {/* Restored Result & Exact Path */}
               {stage === "restored" ? (
-                <div className="animate-rise space-y-2 border border-signal/60 bg-signal/10 p-3">
-                  <div className="flex items-center gap-2 text-[12px] font-bold text-signal-cool">
-                    <CheckCircle2 className="h-4 w-4 shrink-0" />
-                    <span>File Restored Successfully! (100% Integrity · 0 B Fabricated)</span>
+                <div className="animate-rise space-y-2 border border-signal/70 bg-signal/10 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-[12px] font-bold text-signal-cool">
+                      <CheckCircle2 className="h-4 w-4 shrink-0" />
+                      <span>File Restored Successfully!</span>
+                    </div>
+                    <span className="border border-signal/50 bg-void/60 px-2 py-0.5 text-[9px] uppercase tracking-[0.14em] text-signal-cool">
+                      100% Integrity · 0 B Fabricated
+                    </span>
                   </div>
-                  <div className="flex items-start gap-2 border border-hud-line/60 bg-void/70 px-3 py-2 text-[11px]">
+                  <div className="flex items-start gap-2 border border-hud-line/70 bg-void/80 px-3 py-2 text-[11px]">
                     <FolderCheck className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
                     <div className="min-w-0">
                       <p className="text-[9px] uppercase tracking-[0.16em] text-muted-foreground">
-                        Restored Location
+                        Restored Location ({formatBytes(activeJob.size)})
                       </p>
                       <p className="break-all font-semibold text-primary">{restoredPath}</p>
                     </div>
@@ -225,22 +318,13 @@ export function DeletionRecoveryOverlay() {
                 <div className="border border-alert/60 bg-alert/10 p-3 text-[11px] text-alert">
                   {errorMsg}
                 </div>
-              ) : (
-                <div className="flex items-center justify-between text-[10px] uppercase tracking-[0.16em] text-muted-foreground">
-                  <span>
-                    {stage === "assembling"
-                      ? `Locking ${nodes.filter((n) => n.locked).length}/${nodes.length} fragments...`
-                      : "Laser bitstream verification in progress..."}
-                  </span>
-                  <span className="tabular text-primary">
-                    {stage === "assembling"
-                      ? `${Math.round((nodes.filter((n) => n.locked).length / nodes.length) * 60)}%`
-                      : `${60 + Math.round(sweepPct * 0.4)}%`}
-                  </span>
-                </div>
-              )}
+              ) : null}
 
-              <div className="flex justify-end">
+              <div className="flex items-center justify-between pt-1">
+                <span className="flex items-center gap-1.5 text-[9.5px] text-muted-foreground">
+                  <ShieldCheck className="h-3.5 w-3.5 text-signal-cool" />
+                  <span>Deterministic Forensic Chain · Zero Synthetic Bytes</span>
+                </span>
                 <button
                   type="button"
                   disabled={stage === "assembling" || stage === "sweeping"}

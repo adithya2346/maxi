@@ -51,6 +51,7 @@ export type PendingDeletion = {
 export type EngineState = {
   scanning: boolean;
   sentinelDir: string;
+  selectedDrive: string;
   progress: number;
   diskUsedPct: number;
   filesAnalyzed: number;
@@ -72,6 +73,7 @@ export type EngineState = {
 const EMPTY_STATE: EngineState = {
   scanning: true,
   sentinelDir: "",
+  selectedDrive: "C:\\",
   progress: 0,
   diskUsedPct: 0,
   filesAnalyzed: 0,
@@ -102,6 +104,8 @@ type EngineApi = EngineState & {
   resetScan: () => void;
   refreshNow: () => Promise<void>;
   scanFolder: (directory?: string) => Promise<void>;
+  selectDrive: (drive: string) => Promise<void>;
+  scanDrive: (drive?: string) => Promise<void>;
   toggleFolderSentinel: (directory: string) => Promise<void>;
   dismissDeletion: (id: string) => Promise<void>;
   addRecovered: (file: RecoveredFile) => void;
@@ -135,6 +139,7 @@ export function AegisProvider({ children }: { children: ReactNode }) {
         ...prev,
         scanning: Boolean(data.scanning),
         sentinelDir: data.sentinelDir ?? prev.sentinelDir,
+        selectedDrive: data.selectedDrive ?? prev.selectedDrive,
         progress: Number(data.stats?.progress ?? 0),
         diskUsedPct: Number(data.stats?.diskUsedPct ?? 0),
         filesAnalyzed: Number(data.stats?.filesAnalyzed ?? 0),
@@ -188,6 +193,32 @@ export function AegisProvider({ children }: { children: ReactNode }) {
       await fetchOverview();
     },
     [fetchOverview],
+  );
+
+  const selectDrive = useCallback(
+    async (drive: string) => {
+      setState((prev) => ({ ...prev, selectedDrive: drive }));
+      await fetch("/api/system/drive/select", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ drive }),
+      });
+      await fetchOverview();
+    },
+    [fetchOverview],
+  );
+
+  const scanDrive = useCallback(
+    async (drive?: string) => {
+      const targetDrive = drive || state.selectedDrive || "C:\\";
+      await fetch("/api/system/scan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ drive: targetDrive }),
+      });
+      await fetchOverview();
+    },
+    [fetchOverview, state.selectedDrive],
   );
 
   const toggleFolderSentinel = useCallback(
@@ -249,12 +280,14 @@ export function AegisProvider({ children }: { children: ReactNode }) {
       resetScan,
       refreshNow: fetchOverview,
       scanFolder,
+      selectDrive,
+      scanDrive,
       toggleFolderSentinel,
       dismissDeletion,
       addRecovered,
       pushLog,
     }),
-    [state, toggleScan, resetScan, fetchOverview, scanFolder, toggleFolderSentinel, dismissDeletion, addRecovered, pushLog],
+    [state, toggleScan, resetScan, fetchOverview, scanFolder, selectDrive, scanDrive, toggleFolderSentinel, dismissDeletion, addRecovered, pushLog],
   );
 
   return <AegisContext.Provider value={value}>{children}</AegisContext.Provider>;

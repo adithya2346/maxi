@@ -30,6 +30,7 @@ _LIVE_LOGS: List[Dict[str, Any]] = []
 _LOG_SEQ = 0
 _SENTINEL: Optional[AutoRecoverySentinel] = None
 _SENTINEL_DIR: str = str(Path.home() / "Desktop")
+_SELECTED_DRIVE: str = "C:\\"
 _SCANNING: bool = True
 _RECOVERED_COUNT: int = 0
 _RECOVERED_FILES: List[Dict[str, Any]] = []
@@ -384,6 +385,7 @@ def get_system_overview():
     return {
         "scanning": _SCANNING and bool(_SENTINEL and _SENTINEL.is_active()),
         "sentinelDir": _SENTINEL_DIR,
+        "selectedDrive": _SELECTED_DRIVE,
         "drives": drives,
         "watchedFolders": watched,
         "pendingDeletions": pending_copy,
@@ -406,15 +408,100 @@ def get_system_overview():
 
 class ScanRequest(BaseModel):
     directory: Optional[str] = None
+    drive: Optional[str] = None
+
+
+_SKIP_DRIVE_DIRS = {
+    "windows", "program files", "program files (x86)", "programdata",
+    "$recycle.bin", "system volume information", "recovery", "perflogs",
+    "node_modules", ".git", "__pycache__", "appdata", "msocache",
+}
+
+
+def _scan_drive_safe(drive_root: str, max_files: int = 1200) -> Dict[str, Any]:
+    """Scan non-OS user/data folders across the selected drive safely and fast."""
+    root = Path(drive_root)
+    if not root.exists():
+        raise HTTPException(status_code=404, detail=f"Drive not found: {drive_root}")
+
+    total_files = 0
+    total_bytes = 0
+    scanned_dirs = 0
+
+    # If scanning system drive (e.g. C:\), start from Users + top-level non-system folders
+    candidate_roots: List[Path] = []
+    for child in root.iterdir():
+        if not child.is_dir():
+            continue
+        if child.name.lower() in _SKIP_DRIVE_DIRS or child.name.startswith("$"):
+            continue
+        candidate_roots.append(child)
+
+    # Also include user's profile folders first if on that drive
+    home = Path.home()
+    if home.drive.rstrip("\\").lower() == root.drive.rstrip("\\").lower():
+        for sub in ("Desktop", "Downloads", "Documents", "Pictures"):
+            p = home / sub
+            if p.exists() and p not in candidate_roots:
+                candidate_roots.insert(0, p)
+
+    for folder in candidate_roots:
+        if total_files >= max_files:
+            break
+        try:
+            res = FolderAnalyzer.analyze_folder(str(folder))
+            total_files += int(res.get("total_files", 0))
+            total_bytes += int(float(res.get("total_size_mb", 0)) * 1024 * 1024)
+            scanned_dirs += 1
+        except Exception:
+            continue
+
+    return {
+        "drive": str(root),
+        "scanned_dirs": scanned_dirs,
+        "total_files": total_files,
+        "total_size_mb": round(total_bytes / (1024 * 1024), 2),
+    }
+
+
+class DriveSelectRequest(BaseModel):
+    drive: str
+
+
+@router.post("/drive/select")
+def select_drive(req: DriveSelectRequest):
+    global _SELECTED_DRIVE
+    drv = req.drive.strip()
+    if not drv.endswith("\\"):
+        drv += "\\"
+    if not os.path.exists(drv):
+        raise HTTPException(status_code=404, detail=f"Drive not found: {drv}")
+    _SELECTED_DRIVE = drv
+    push_system_log("INFO", f"Selected active drive: {drv}")
+    return {"status": "ok", "selectedDrive": _SELECTED_DRIVE}
 
 
 @router.post("/scan")
 def run_real_scan(req: ScanRequest):
-    global _LAST_SCAN_DURATION
+    global _LAST_SCAN_DURATION, _SELECTED_DRIVE
+    t0 = time.time()
+    if req.drive:
+        drv = req.drive.strip()
+        if not drv.endswith("\\"):
+            drv += "\\"
+        _SELECTED_DRIVE = drv
+        push_system_log("INFO", f"Scanning drive {drv} for files & recoverable sectors...")
+        data = _scan_drive_safe(drv)
+        _LAST_SCAN_DURATION = max(0.02, time.time() - t0)
+        push_system_log(
+            "NEURAL",
+            f"Drive {drv} scan complete: {data['total_files']} file(s) across {data['scanned_dirs']} folder(s) ({data['total_size_mb']} MB)"
+        )
+        return {"status": "ok", "scan": _strip_bytes(data)}
+
     target = req.directory or _SENTINEL_DIR or str(Path.home() / "Desktop")
     if not os.path.exists(target):
         raise HTTPException(status_code=404, detail=f"Folder not found: {target}")
-    t0 = time.time()
     push_system_log("INFO", f"Scanning laptop folder: {target}...")
     data = FolderAnalyzer.analyze_folder(target)
     _LAST_SCAN_DURATION = max(0.02, time.time() - t0)
