@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as EvidenceRouteImport } from './routes/evidence'
+import { Route as RecoverRouteImport } from './routes/recover'
 import { Route as RepairRouteImport } from './routes/repair'
 import { Route as VaultRouteImport } from './routes/vault'
 
@@ -22,6 +23,11 @@ const IndexRoute = IndexRouteImport.update({
 const EvidenceRoute = EvidenceRouteImport.update({
   id: '/evidence',
   path: '/evidence',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const RecoverRoute = RecoverRouteImport.update({
+  id: '/recover',
+  path: '/recover',
   getParentRoute: () => rootRouteImport,
 } as any)
 const RepairRoute = RepairRouteImport.update({
@@ -38,12 +44,14 @@ const VaultRoute = VaultRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/evidence': typeof EvidenceRoute
+  '/recover': typeof RecoverRoute
   '/repair': typeof RepairRoute
   '/vault': typeof VaultRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/evidence': typeof EvidenceRoute
+  '/recover': typeof RecoverRoute
   '/repair': typeof RepairRoute
   '/vault': typeof VaultRoute
 }
@@ -51,20 +59,22 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/evidence': typeof EvidenceRoute
+  '/recover': typeof RecoverRoute
   '/repair': typeof RepairRoute
   '/vault': typeof VaultRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/evidence' | '/repair' | '/vault'
+  fullPaths: '/' | '/evidence' | '/recover' | '/repair' | '/vault'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/evidence' | '/repair' | '/vault'
-  id: '__root__' | '/' | '/evidence' | '/repair' | '/vault'
+  to: '/' | '/evidence' | '/recover' | '/repair' | '/vault'
+  id: '__root__' | '/' | '/evidence' | '/recover' | '/repair' | '/vault'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   EvidenceRoute: typeof EvidenceRoute
+  RecoverRoute: typeof RecoverRoute
   RepairRoute: typeof RepairRoute
   VaultRoute: typeof VaultRoute
 }
@@ -83,6 +93,13 @@ declare module '@tanstack/react-router' {
       path: '/evidence'
       fullPath: '/evidence'
       preLoaderRoute: typeof EvidenceRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/recover': {
+      id: '/recover'
+      path: '/recover'
+      fullPath: '/recover'
+      preLoaderRoute: typeof RecoverRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/repair': {
@@ -105,6 +122,7 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   EvidenceRoute: EvidenceRoute,
+  RecoverRoute: RecoverRoute,
   RepairRoute: RepairRoute,
   VaultRoute: VaultRoute,
 }

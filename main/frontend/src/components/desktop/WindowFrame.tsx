@@ -1,12 +1,13 @@
 import { useState, type ReactNode } from "react";
 import { Link, useRouter } from "@tanstack/react-router";
-import { Activity, Archive, FileCheck2, Minus, RefreshCw, ScanSearch, Shield, Square, Wrench, X } from "lucide-react";
+import { Activity, Archive, FileCheck2, Minus, RefreshCw, RotateCcw, ScanSearch, Shield, Square, Wrench, X } from "lucide-react";
 
 import { useAegis, useElapsed } from "@/lib/aegis-store";
 import { DeletionRecoveryOverlay } from "./DeletionRecoveryOverlay";
 
 const NAV = [
   { to: "/", label: "Deep Scan", icon: ScanSearch },
+  { to: "/recover", label: "Recover", icon: RotateCcw },
   { to: "/vault", label: "Vault", icon: Archive },
   { to: "/repair", label: "Repair", icon: Wrench },
   { to: "/evidence", label: "Evidence", icon: FileCheck2 },
@@ -14,7 +15,7 @@ const NAV = [
 
 /** Desktop window chrome: title bar, icon rail, status bar. Gold on black. */
 export function WindowFrame({ children }: { children: ReactNode }) {
-  const { scanning, progress, throughput, scanFolder, refreshNow } = useAegis();
+  const { scanning, progress, throughput, pendingDeletions, scanFolder, refreshNow } = useAegis();
   const elapsed = useElapsed();
   const router = useRouter();
   const [refreshing, setRefreshing] = useState(false);
@@ -86,10 +87,15 @@ export function WindowFrame({ children }: { children: ReactNode }) {
                 aria-label={label}
                 title={label}
                 activeOptions={{ exact: true }}
-                className="flex h-10 w-10 items-center justify-center border border-transparent text-muted-foreground transition-colors hover:text-primary"
+                className="relative flex h-10 w-10 items-center justify-center border border-transparent text-muted-foreground transition-colors hover:text-primary"
                 activeProps={{ className: "!border-hud-line bg-primary/10 !text-primary" }}
               >
                 <Icon className="h-4 w-4" />
+                {to === "/recover" && pendingDeletions.length > 0 ? (
+                  <span className="absolute top-1 right-1 flex h-3.5 min-w-3.5 items-center justify-center bg-alert px-0.5 text-[8px] font-bold text-void">
+                    {pendingDeletions.length}
+                  </span>
+                ) : null}
               </Link>
             ))}
           </nav>

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, Clock, Cpu, FolderCheck, RotateCcw, ShieldCheck, X } from "lucide-react";
+import { Link } from "@tanstack/react-router";
+import { AlertTriangle, CheckCircle2, Cpu, FolderCheck, RotateCcw, ShieldCheck, X } from "lucide-react";
 
 import { formatBytes } from "@/lib/aegis-engine";
 import { useAegis, type PendingDeletion } from "@/lib/aegis-store";
@@ -42,8 +43,6 @@ export function DeletionRecoveryOverlay() {
   const { pendingDeletions, dismissDeletion, refreshNow } = useAegis();
   const [activeJob, setActiveJob] = useState<PendingDeletion | null>(null);
   const [recoverQueue, setRecoverQueue] = useState<PendingDeletion[]>([]);
-  const [minimized, setMinimized] = useState(false);
-  const [listExpanded, setListExpanded] = useState(true);
   const [stage, setStage] = useState<RecoveryStage>("initializing");
   const [nodes, setNodes] = useState<FragmentNode[]>([]);
   const [sweepPct, setSweepPct] = useState(0);
@@ -65,8 +64,19 @@ export function DeletionRecoveryOverlay() {
         detectedAt: detail.detectedAt || "",
       });
     };
+    const onRecoverBatch = (ev: Event) => {
+      const items = (ev as CustomEvent<PendingDeletion[]>).detail;
+      if (!Array.isArray(items) || items.length === 0) return;
+      const [first, ...rest] = items;
+      setRecoverQueue(rest);
+      setActiveJob(first);
+    };
     window.addEventListener("aegis:recover", onRecover);
-    return () => window.removeEventListener("aegis:recover", onRecover);
+    window.addEventListener("aegis:recover-batch", onRecoverBatch);
+    return () => {
+      window.removeEventListener("aegis:recover", onRecover);
+      window.removeEventListener("aegis:recover-batch", onRecoverBatch);
+    };
   }, []);
 
   useEffect(() => {
@@ -181,13 +191,6 @@ export function DeletionRecoveryOverlay() {
           ? 5 + Math.round((lockedCount / Math.max(1, nodes.length)) * 55)
           : Math.min(99, 60 + Math.round(sweepPct * 0.4));
 
-  const handleStartRecoverAll = () => {
-    if (pendingDeletions.length === 0) return;
-    const [first, ...rest] = pendingDeletions;
-    setRecoverQueue(rest);
-    setActiveJob(first);
-  };
-
   const handleCloseModal = () => {
     if (stage === "restored" && recoverQueue.length > 0) {
       const [next, ...rest] = recoverQueue;
@@ -201,147 +204,54 @@ export function DeletionRecoveryOverlay() {
 
   return (
     <>
-      {pendingDeletions.length > 0 && !activeJob ? (
-        minimized ? (
-          <div className="flex items-center justify-between gap-3 border-b border-warn/40 bg-warn/10 px-3 py-1 text-[10.5px]">
-            <div className="flex items-center gap-2 text-muted-foreground">
-              <Clock className="h-3.5 w-3.5 text-warn" />
-              <span>
-                <b className="text-primary">{pendingDeletions.length}</b> deleted file
-                {pendingDeletions.length === 1 ? "" : "s"} saved for later recovery
-              </span>
-            </div>
+      {topDeletion && !activeJob ? (
+        <div className="flex animate-rise items-center justify-between gap-3 border-b border-alert/60 bg-alert/15 px-3 py-1.5 text-[11px]">
+          <div className="flex min-w-0 items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0 animate-pulse text-alert" />
+            <span className="truncate font-semibold text-foreground">
+              This file is deleted: <b className="text-primary">{topDeletion.name}</b>{" "}
+              <span className="text-muted-foreground">({formatBytes(topDeletion.size)})</span>
+            </span>
+            <span className="hidden truncate text-[10px] text-muted-foreground md:inline">
+              — {topDeletion.directory}
+            </span>
+            {pendingDeletions.length > 1 ? (
+              <Link
+                to="/recover"
+                className="border border-alert/50 bg-alert/15 px-1.5 py-0.5 text-[9px] font-semibold text-alert hover:bg-alert/25"
+              >
+                +{pendingDeletions.length - 1} more
+              </Link>
+            ) : null}
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
               onClick={() => {
-                setMinimized(false);
-                setListExpanded(true);
+                setRecoverQueue([]);
+                setActiveJob(topDeletion);
               }}
-              className="border border-primary/50 bg-primary/10 px-2.5 py-0.5 text-[9px] font-bold uppercase tracking-[0.14em] text-primary hover:bg-primary/20"
+              className="flex items-center gap-1 border border-signal bg-signal/20 px-3 py-0.5 text-[9.5px] font-bold uppercase tracking-[0.16em] text-signal-cool transition-colors hover:bg-signal/30"
             >
-              View &amp; Recover
+              <RotateCcw className="h-3 w-3" />
+              <span>Recover</span>
+            </button>
+            <Link
+              to="/recover"
+              className="border border-primary/60 bg-primary/10 px-2.5 py-0.5 text-[9.5px] uppercase tracking-[0.14em] text-primary hover:bg-primary/20"
+            >
+              Recover Panel
+            </Link>
+            <button
+              type="button"
+              onClick={() => void dismissDeletion(topDeletion.id)}
+              title="Dismiss notification"
+              className="border border-hud-line px-1.5 py-0.5 text-muted-foreground hover:text-foreground"
+            >
+              <X className="h-3 w-3" />
             </button>
           </div>
-        ) : (
-          <div className="animate-rise border-b border-alert/60 bg-alert/15">
-            <div className="flex items-center justify-between gap-3 px-3 py-1.5 text-[11px]">
-              <div className="flex min-w-0 items-center gap-2">
-                <AlertTriangle className="h-4 w-4 shrink-0 animate-pulse text-alert" />
-                {pendingDeletions.length === 1 ? (
-                  <>
-                    <span className="truncate font-semibold text-foreground">
-                      Deleted file detected: <b className="text-primary">{topDeletion.name}</b>{" "}
-                      <span className="text-muted-foreground">({formatBytes(topDeletion.size)})</span>
-                    </span>
-                    <span className="hidden truncate text-[10px] text-muted-foreground md:inline">
-                      — {topDeletion.directory}
-                    </span>
-                  </>
-                ) : (
-                  <span className="truncate font-semibold text-foreground">
-                    <b className="text-primary">{pendingDeletions.length} deleted files</b> detected — select any file to recover or restore all
-                  </span>
-                )}
-              </div>
-
-              <div className="flex shrink-0 items-center gap-1.5">
-                {pendingDeletions.length > 1 ? (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => setListExpanded((v) => !v)}
-                      className="flex items-center gap-1 border border-hud-line px-2 py-0.5 text-[9px] uppercase tracking-[0.14em] text-muted-foreground hover:text-foreground"
-                    >
-                      {listExpanded ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
-                      <span>{listExpanded ? "Hide List" : `Show List (${pendingDeletions.length})`}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleStartRecoverAll}
-                      className="flex items-center gap-1 border border-signal bg-signal/20 px-3 py-0.5 text-[9.5px] font-bold uppercase tracking-[0.16em] text-signal-cool transition-colors hover:bg-signal/30"
-                    >
-                      <RotateCcw className="h-3 w-3" />
-                      <span>Recover All ({pendingDeletions.length})</span>
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setActiveJob(topDeletion)}
-                    className="flex items-center gap-1 border border-signal bg-signal/20 px-3 py-0.5 text-[9.5px] font-bold uppercase tracking-[0.16em] text-signal-cool transition-colors hover:bg-signal/30"
-                  >
-                    <RotateCcw className="h-3 w-3" />
-                    <span>Recover</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setMinimized(true)}
-                  title="Keep for later recovery"
-                  className="flex items-center gap-1 border border-hud-line px-2 py-0.5 text-[9px] uppercase tracking-[0.14em] text-muted-foreground hover:text-primary"
-                >
-                  <Clock className="h-3 w-3" />
-                  <span>Later</span>
-                </button>
-                {pendingDeletions.length === 1 ? (
-                  <button
-                    type="button"
-                    onClick={() => void dismissDeletion(topDeletion.id)}
-                    title="Dismiss notification"
-                    className="border border-hud-line px-1.5 py-0.5 text-muted-foreground hover:text-foreground"
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
-                ) : null}
-              </div>
-            </div>
-
-            {pendingDeletions.length > 1 && listExpanded ? (
-              <div className="max-h-48 divide-y divide-hud-line/40 overflow-auto border-t border-alert/40 bg-void/80 px-3 py-1">
-                {pendingDeletions.map((item) => (
-                  <div
-                    key={item.id}
-                    className="flex items-center justify-between gap-3 py-1.5 text-[10.5px]"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <span className="truncate font-semibold text-primary">{item.name}</span>
-                        <span className="shrink-0 text-[9.5px] text-muted-foreground tabular">
-                          {formatBytes(item.size)}
-                        </span>
-                        <span className="shrink-0 text-[9px] text-muted-foreground tabular">
-                          · {item.detectedAt}
-                        </span>
-                      </div>
-                      <p className="truncate text-[9.5px] text-muted-foreground">{item.directory}</p>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setRecoverQueue([]);
-                          setActiveJob(item);
-                        }}
-                        className="flex items-center gap-1 border border-signal/70 bg-signal/15 px-2.5 py-0.5 text-[9px] font-bold uppercase tracking-[0.14em] text-signal-cool hover:bg-signal/30"
-                      >
-                        <RotateCcw className="h-2.5 w-2.5" />
-                        <span>Recover</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void dismissDeletion(item.id)}
-                        title="Dismiss item"
-                        className="border border-hud-line/70 px-1 py-0.5 text-muted-foreground hover:text-foreground"
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : null}
-          </div>
-        )
+        </div>
       ) : null}
 
       {activeJob ? (
