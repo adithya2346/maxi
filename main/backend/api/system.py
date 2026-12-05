@@ -17,6 +17,13 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from backend.config import settings
+from backend.database.database import SessionLocal
+from backend.database.repository import (
+    PendingDeletionRepository,
+    SystemLogRepository,
+    EvidenceRecordRepository,
+)
+from backend.database.migrate_json import migrate_json_to_db
 from backend.recovery.folder_sentinel import (
     FolderAnalyzer,
     AutoRecoverySentinel,
@@ -41,32 +48,47 @@ _PENDING_FILE = VAULT_DIR / "pending_deletions.json"
 
 
 def _load_pending_deletions() -> List[Dict[str, Any]]:
-    if _PENDING_FILE.exists():
-        try:
-            with open(_PENDING_FILE, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                if isinstance(data, list):
-                    return data[:50]
-        except Exception:
-            pass
-    return []
+    db = None
+    try:
+        db = SessionLocal()
+        return PendingDeletionRepository.list_pending(db, limit=50)
+    except Exception:
+        if _PENDING_FILE.exists():
+            try:
+                with open(_PENDING_FILE, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                    if isinstance(data, list):
+                        return data[:50]
+            except Exception:
+                pass
+        return []
+    finally:
+        if db is not None:
+            db.close()
 
 
 def _save_pending_deletions_unlocked():
-    try:
-        tmp = _PENDING_FILE.with_suffix(".tmp")
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(_PENDING_DELETIONS, f, indent=2)
-        if os.name == "nt" and _PENDING_FILE.exists():
-            os.replace(tmp, _PENDING_FILE)
-        else:
-            tmp.replace(_PENDING_FILE)
-    except Exception:
-        pass
+    # Persisted per-operation in PostgreSQL via PendingDeletionRepository; keep JSON untouched
+    pass
 
 
 _PENDING_DELETIONS: List[Dict[str, Any]] = _load_pending_deletions()
 _LAST_SCAN_DURATION: float = 0.15
+
+
+def _load_recovered_count() -> int:
+    db = None
+    try:
+        db = SessionLocal()
+        return EvidenceRecordRepository.count_recovered(db)
+    except Exception:
+        return 0
+    finally:
+        if db is not None:
+            db.close()
+
+
+_RECOVERED_COUNT = _load_recovered_count()
 
 
 def _now_clock() -> str:
@@ -86,12 +108,27 @@ def _strip_bytes(obj: Any) -> Any:
 
 def push_system_log(level: str, message: str):
     global _LOG_SEQ
+    clock = _now_clock()
+    lvl = level.upper()
+    db_id: Optional[int] = None
+    db = None
+    try:
+        db = SessionLocal()
+        rec = SystemLogRepository.add_log(db, clock=clock, level=lvl, message=message)
+        db_id = int(rec.id)
+    except Exception:
+        if db is not None:
+            db.rollback()
+    finally:
+        if db is not None:
+            db.close()
+
     with _LOG_LOCK:
         _LOG_SEQ += 1
         _LIVE_LOGS.append({
-            "id": _LOG_SEQ,
-            "clock": _now_clock(),
-            "level": level.upper(),
+            "id": db_id if db_id is not None else _LOG_SEQ,
+            "clock": clock,
+            "level": lvl,
             "message": message,
         })
         if len(_LIVE_LOGS) > 200:
@@ -115,23 +152,34 @@ def _on_sentinel_deletion(del_info: Dict[str, Any]):
     directory = del_info.get("directory", _SENTINEL_DIR)
     full_path = del_info.get("full_path") or os.path.join(directory, fn)
     entry_id = f"{os.path.normpath(full_path)}::{int(time.time() * 1000)}"
+    item = {
+        "id": entry_id,
+        "name": fn,
+        "directory": directory,
+        "full_path": full_path,
+        "size": int(del_info.get("size", 0) or 0),
+        "detectedAt": _now_clock(),
+    }
+    db = None
+    try:
+        db = SessionLocal()
+        PendingDeletionRepository.upsert_pending(db, item, overwrite_existing=True)
+    except Exception:
+        if db is not None:
+            db.rollback()
+    finally:
+        if db is not None:
+            db.close()
+
     with _LOG_LOCK:
         # Deduplicate active notifications for the same file path
         _PENDING_DELETIONS[:] = [
             d for d in _PENDING_DELETIONS
             if os.path.normpath(d.get("full_path", "")) != os.path.normpath(full_path)
         ]
-        _PENDING_DELETIONS.insert(0, {
-            "id": entry_id,
-            "name": fn,
-            "directory": directory,
-            "full_path": full_path,
-            "size": int(del_info.get("size", 0) or 0),
-            "detectedAt": _now_clock(),
-        })
+        _PENDING_DELETIONS.insert(0, item)
         if len(_PENDING_DELETIONS) > 50:
             del _PENDING_DELETIONS[50:]
-        _save_pending_deletions_unlocked()
     push_system_log("WARN", f"Deletion intercepted: {fn} ({del_info.get('size', 0):,} B) — ready to recover")
 
 
@@ -374,6 +422,10 @@ def _ensure_initial_scan():
     with _LOG_LOCK:
         empty = len(_LIVE_LOGS) == 0
     if empty:
+        try:
+            migrate_json_to_db()
+        except Exception:
+            pass
         push_system_log("INFO", "Initializing AEGIS forensic engine (0% fabricated bytes)")
         drives = get_real_drives()
         push_system_log("INFO", f"Detected {len(drives)} local volume(s): {', '.join(d['device'] for d in drives)}")
@@ -749,21 +801,42 @@ def restore_from_vault(req: RestoreRequest):
         push_system_log("WARN", msg)
         raise HTTPException(status_code=404, detail=msg)
 
-    # Persist 'restored' status in FolderVault index so it stays labeled RESTORED across refreshes
-    target_full = os.path.normpath(os.path.join(req.directory, req.name)).lower()
+    # Persist 'restored' status in PostgreSQL FolderVault & Evidence tables
+    target_full = os.path.normpath(os.path.join(req.directory, req.name))
+    FolderVault.mark_restored(target_full)
+
     req_dir_norm = os.path.normpath(req.directory).lower()
     req_name_low = req.name.strip().lower()
-    idx = FolderVault.load_index()
-    updated = False
-    for k, entry in idx.items():
-        if os.path.normpath(k).lower() == target_full or (
-            (entry.get("name") or "").strip().lower() == req_name_low
-            and os.path.normpath(entry.get("directory", "")).lower() == req_dir_norm
-        ):
-            entry["status"] = "restored"
-            updated = True
-    if updated:
-        FolderVault.save_index(idx, force=True)
+    db = None
+    try:
+        db = SessionLocal()
+        PendingDeletionRepository.mark_restored(db, req.name, req.directory)
+        sha_val = (res.get("sha256") or "") if isinstance(res, dict) else ""
+        if not sha_val:
+            import hashlib
+            restored_p = res.get("restored_to") or target_full
+            if os.path.isfile(restored_p):
+                with open(restored_p, "rb") as rf:
+                    sha_val = hashlib.sha256(rf.read()).hexdigest()
+        if sha_val:
+            EvidenceRecordRepository.upsert_record(
+                db,
+                entry_key=f"restore::{target_full.lower()}",
+                name=req.name,
+                directory=req.directory,
+                size=int(res.get("size", 0) or 0),
+                sha256=sha_val,
+                acquired_at=res.get("timestamp") or _now_clock(),
+                source="restore",
+                verified=True,
+                overwrite_existing=True,
+            )
+    except Exception:
+        if db is not None:
+            db.rollback()
+    finally:
+        if db is not None:
+            db.close()
 
     with _LOG_LOCK:
         _PENDING_DELETIONS[:] = [
@@ -773,7 +846,6 @@ def restore_from_vault(req: RestoreRequest):
                 and os.path.normpath(d.get("directory", "")).lower() == req_dir_norm
             )
         ]
-        _save_pending_deletions_unlocked()
 
     _RECOVERED_COUNT += 1
     push_system_log("NEURAL", f"Restored '{req.name}' -> {res.get('restored_to', req.directory)}")
@@ -786,9 +858,18 @@ class DismissDeletionRequest(BaseModel):
 
 @router.post("/deletions/dismiss")
 def dismiss_deletion_notification(req: DismissDeletionRequest):
+    db = None
+    try:
+        db = SessionLocal()
+        PendingDeletionRepository.dismiss_by_id(db, req.id)
+    except Exception:
+        if db is not None:
+            db.rollback()
+    finally:
+        if db is not None:
+            db.close()
     with _LOG_LOCK:
         _PENDING_DELETIONS[:] = [d for d in _PENDING_DELETIONS if d.get("id") != req.id]
-        _save_pending_deletions_unlocked()
     return {"status": "dismissed"}
 
 
@@ -800,26 +881,12 @@ class DeleteVaultRequest(BaseModel):
 
 @router.post("/vault/delete")
 def delete_from_vault(req: DeleteVaultRequest):
-    idx = FolderVault.load_index()
-    target_full = os.path.normpath(os.path.join(req.directory, req.name))
-    matched_key = None
-    for k, entry in idx.items():
-        if (req.id and k == req.id) or os.path.normpath(k) == target_full or (
-            entry.get("name") == req.name
-            and os.path.normpath(entry.get("directory", "")) == os.path.normpath(req.directory)
-        ):
-            matched_key = k
-            break
-
-    if not matched_key:
+    vp = FolderVault.delete_entry(req.id, req.name, req.directory)
+    if vp is None:
         raise HTTPException(status_code=404, detail=f"Vault entry not found: {req.name}")
-
-    entry = idx.pop(matched_key)
-    FolderVault.save_index(idx, force=True)
 
     # Safely remove only the sealed replica inside the vault directory
     vault_root = (settings.workspace_dir / "vault").resolve()
-    vp = entry.get("vault_path")
     if vp:
         try:
             vp_path = Path(vp).resolve()
@@ -841,24 +908,13 @@ def delete_batch_from_vault(req: DeleteVaultBatchRequest):
     if not req.items:
         return {"status": "ok", "deletedCount": 0}
 
-    idx = FolderVault.load_index()
     vault_root = (settings.workspace_dir / "vault").resolve()
     deleted_count = 0
 
     for item in req.items:
-        target_full = os.path.normpath(os.path.join(item.directory, item.name))
-        matched_key = None
-        for k, entry in idx.items():
-            if (item.id and k == item.id) or os.path.normpath(k) == target_full or (
-                entry.get("name") == item.name
-                and os.path.normpath(entry.get("directory", "")) == os.path.normpath(item.directory)
-            ):
-                matched_key = k
-                break
-        if matched_key:
-            entry = idx.pop(matched_key)
+        vp = FolderVault.delete_entry(item.id, item.name, item.directory)
+        if vp is not None:
             deleted_count += 1
-            vp = entry.get("vault_path")
             if vp:
                 try:
                     vp_path = Path(vp).resolve()
@@ -868,7 +924,6 @@ def delete_batch_from_vault(req: DeleteVaultBatchRequest):
                     pass
 
     if deleted_count > 0:
-        FolderVault.save_index(idx, force=True)
         push_system_log("INFO", f"Deleted {deleted_count} selected file(s) from Shadow Vault")
 
     return {"status": "deleted", "deletedCount": deleted_count}
@@ -916,28 +971,28 @@ def run_real_repair(req: RepairRequest):
 
 @router.get("/evidence")
 def get_real_evidence():
-    audit_path = settings.workspace_dir / "forensic_audit.log"
     entries = []
-    if audit_path.exists():
-        for idx, line in enumerate(audit_path.read_text(encoding="utf-8", errors="replace").splitlines()[-50:], 1):
-            if line.strip():
-                entries.append({
-                    "id": f"aud-{idx}",
-                    "name": line.split("|")[0].strip()[:40] if "|" in line else f"Audit #{idx}",
-                    "bytes": 0,
-                    "acquiredAt": _now_clock(),
-                    "hash": line.strip()[-64:] if len(line.strip()) >= 16 else line.strip(),
-                    "raw": line.strip(),
-                })
-    # Also include real SHA-256 hashes from FolderVault
-    vault_idx = FolderVault.load_index()
-    for idx, (_, meta) in enumerate(list(vault_idx.items())[:30], len(entries) + 1):
-        entries.append({
-            "id": f"vlt-{idx}",
-            "name": meta.get("name", ""),
-            "bytes": int(meta.get("size", 0)),
-            "acquiredAt": meta.get("last_modified_str", ""),
-            "hash": meta.get("sha256", ""),
-            "raw": meta.get("full_path", ""),
-        })
+    db = None
+    try:
+        db = SessionLocal()
+        entries = EvidenceRecordRepository.list_recent(db, limit=60)
+    except Exception:
+        entries = []
+    finally:
+        if db is not None:
+            db.close()
+
+    if not entries:
+        audit_path = settings.workspace_dir / "forensic_audit.log"
+        if audit_path.exists():
+            for idx, line in enumerate(audit_path.read_text(encoding="utf-8", errors="replace").splitlines()[-50:], 1):
+                if line.strip():
+                    entries.append({
+                        "id": f"aud-{idx}",
+                        "name": line.split("|")[0].strip()[:40] if "|" in line else f"Audit #{idx}",
+                        "bytes": 0,
+                        "acquiredAt": _now_clock(),
+                        "hash": line.strip()[-64:] if len(line.strip()) >= 16 else line.strip(),
+                        "raw": line.strip(),
+                    })
     return {"items": entries, "verified": True}

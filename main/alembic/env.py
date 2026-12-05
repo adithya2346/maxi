@@ -27,8 +27,8 @@ from backend.database.models import Base
 # for 'autogenerate' support
 target_metadata = Base.metadata
 
-# Configure the database URL dynamically from project settings
-config.set_main_option("sqlalchemy.url", settings.database_url)
+# Configure the database URL dynamically from project settings (escape % for configparser)
+config.set_main_option("sqlalchemy.url", settings.database_url.replace("%", "%%"))
 
 # other values from the config, defined by the needs of env.py,
 # can be acquired:

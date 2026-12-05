@@ -416,3 +416,79 @@ class RecoveredFileRecord(Base):
     created_at = Column(DateTime(timezone=True), default=utc_now)
 
     job = relationship("RecoveryJob", back_populates="recovered_files")
+
+
+# ---------------------------------------------------------------------------
+# Desktop System & Shadow Vault Persistence Models
+# ---------------------------------------------------------------------------
+
+class VaultEntryRecord(Base):
+    """Persistent Shadow Vault index entry (never stores raw file bytes)."""
+    __tablename__ = "vault_entries"
+
+    id = Column(GUID(), primary_key=True, default=uuid.uuid4)
+    full_path_key = Column(String(1024), unique=True, nullable=False, index=True)
+    name = Column(String(255), nullable=False, index=True)
+    directory = Column(String(1024), nullable=False, index=True)
+    full_path = Column(String(1024), nullable=False)
+    size = Column(BigInteger, nullable=False, default=0)
+    sha256 = Column(String(64), nullable=False, default="", index=True)
+    extension = Column(String(32), nullable=False, default="", index=True)
+    last_modified = Column(Float, nullable=False, default=0.0, index=True)
+    last_modified_str = Column(String(32), nullable=False, default="N/A")
+    vault_path = Column(String(1024), nullable=False, default="")
+    status = Column(String(32), nullable=False, default="protected", index=True)
+    created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
+
+    __table_args__ = (
+        CheckConstraint("status IN ('protected', 'deleted', 'restored')", name="ck_vault_entries_status"),
+    )
+
+
+class PendingDeletionRecord(Base):
+    """Persistent real-time Sentinel deletion queue entry."""
+    __tablename__ = "pending_deletions"
+
+    id = Column(GUID(), primary_key=True, default=uuid.uuid4)
+    entry_id = Column(String(1200), unique=True, nullable=False, index=True)
+    full_path_key = Column(String(1024), unique=True, nullable=False, index=True)
+    name = Column(String(255), nullable=False, index=True)
+    directory = Column(String(1024), nullable=False)
+    full_path = Column(String(1024), nullable=False)
+    size = Column(BigInteger, nullable=False, default=0)
+    detected_at = Column(String(32), nullable=False)
+    status = Column(String(32), nullable=False, default="pending", index=True)
+    created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False, index=True)
+    updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
+
+    __table_args__ = (
+        CheckConstraint("status IN ('pending', 'restored', 'dismissed')", name="ck_pending_deletions_status"),
+    )
+
+
+class SystemLogRecord(Base):
+    """Persistent desktop system & Sentinel log entry."""
+    __tablename__ = "system_logs"
+
+    id = Column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
+    clock = Column(String(16), nullable=False)
+    level = Column(String(16), nullable=False, index=True)
+    message = Column(Text, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False, index=True)
+
+
+class EvidenceRecord(Base):
+    """Persistent SHA-256 chain-of-custody audit record."""
+    __tablename__ = "evidence_records"
+
+    id = Column(GUID(), primary_key=True, default=uuid.uuid4)
+    entry_key = Column(String(1024), unique=True, nullable=False, index=True)
+    name = Column(String(255), nullable=False, index=True)
+    directory = Column(String(1024), nullable=False, default="")
+    size = Column(BigInteger, nullable=False, default=0)
+    sha256 = Column(String(64), nullable=False, index=True)
+    acquired_at = Column(String(32), nullable=False)
+    source = Column(String(64), nullable=False, default="vault")
+    verified = Column(Boolean, nullable=False, default=True)
+    created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False, index=True)

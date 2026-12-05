@@ -15,6 +15,8 @@ from datetime import datetime
 from typing import Optional, List, Dict, Any, Callable
 
 from backend.config import settings
+from backend.database.database import SessionLocal
+from backend.database.repository import VaultEntryRepository, EvidenceRecordRepository
 from backend.security.hashing import calculate_file_sha256, calculate_bytes_sha256
 from backend.recovery.recycle_bin import WindowsRecycleBin, RecycleBinItem
 
@@ -74,16 +76,24 @@ class FolderVault:
         with cls._lock:
             if cls._index_cache is not None and not reload_from_disk:
                 return cls._index_cache
-            if INDEX_FILE.exists():
-                try:
-                    with open(INDEX_FILE, "r", encoding="utf-8") as f:
-                        cls._index_cache = json.load(f)
-                        return cls._index_cache
-                except Exception:
-                    cls._index_cache = {}
-                    return {}
-            cls._index_cache = {}
-            return {}
+            db = None
+            try:
+                db = SessionLocal()
+                cls._index_cache = VaultEntryRepository.list_all_as_index(db)
+                return cls._index_cache
+            except Exception:
+                if INDEX_FILE.exists():
+                    try:
+                        with open(INDEX_FILE, "r", encoding="utf-8") as f:
+                            cls._index_cache = json.load(f)
+                            return cls._index_cache
+                    except Exception:
+                        pass
+                cls._index_cache = {}
+                return {}
+            finally:
+                if db is not None:
+                    db.close()
 
     @classmethod
     def save_index(cls, data: Dict[str, Dict[str, Any]], force: bool = False):
@@ -91,13 +101,13 @@ class FolderVault:
             cls._index_cache = data
             cls._dirty = True
             now = time.time()
-            # Debounce disk writes (1.5s throttle) to prevent disk I/O thrashing & battery drain
+            # Debounce DB/disk flushes (1.5s throttle) unless forced
             if force or (now - cls._last_save_time >= 1.5):
                 cls._flush_index_unlocked()
 
     @classmethod
     def flush_index(cls):
-        """Flushes in-memory index to disk atomically if changes are pending."""
+        """Flushes in-memory index changes to PostgreSQL if pending."""
         with cls._lock:
             if cls._dirty:
                 cls._flush_index_unlocked()
@@ -106,18 +116,20 @@ class FolderVault:
     def _flush_index_unlocked(cls):
         if cls._index_cache is None:
             return
+        db = None
         try:
-            tmp_file = INDEX_FILE.with_suffix(".tmp")
-            with open(tmp_file, "w", encoding="utf-8") as f:
-                json.dump(cls._index_cache, f, indent=2)
-            if os.name == 'nt' and INDEX_FILE.exists():
-                os.replace(tmp_file, INDEX_FILE)
-            else:
-                tmp_file.replace(INDEX_FILE)
+            db = SessionLocal()
+            for k, entry in list(cls._index_cache.items()):
+                if isinstance(entry, dict):
+                    VaultEntryRepository.upsert(db, entry, key=k, overwrite_existing=True)
             cls._dirty = False
             cls._last_save_time = time.time()
         except Exception:
-            pass
+            if db is not None:
+                db.rollback()
+        finally:
+            if db is not None:
+                db.close()
 
     @classmethod
     def store_file(cls, file_path: Path) -> Optional[VaultEntry]:
@@ -190,8 +202,31 @@ class FolderVault:
                 vault_path=v_path,
                 status="protected"
             )
-            idx[key] = entry.to_dict()
-            cls.save_index(idx)
+            entry_dict = entry.to_dict()
+            idx[key] = entry_dict
+            db = None
+            try:
+                db = SessionLocal()
+                VaultEntryRepository.upsert(db, entry_dict, key=key, overwrite_existing=True)
+                if sha and len(sha) >= 16 and sha != "oversized_skipped":
+                    EvidenceRecordRepository.upsert_record(
+                        db,
+                        entry_key=f"vault::{key}",
+                        name=entry.name,
+                        directory=entry.directory,
+                        size=size,
+                        sha256=sha,
+                        acquired_at=entry_dict["last_modified_str"],
+                        source="vault",
+                        verified=True,
+                        overwrite_existing=False,
+                    )
+            except Exception:
+                if db is not None:
+                    db.rollback()
+            finally:
+                if db is not None:
+                    db.close()
             return entry
         except Exception:
             return None
@@ -199,10 +234,31 @@ class FolderVault:
     @classmethod
     def mark_deleted(cls, full_path: str) -> bool:
         """Mark a vaulted file entry as deleted when a live deletion is intercepted."""
+        return cls._mark_status(full_path, "deleted")
+
+    @classmethod
+    def mark_restored(cls, full_path: str) -> bool:
+        """Mark a vaulted file entry as restored after recovery."""
+        return cls._mark_status(full_path, "restored")
+
+    @classmethod
+    def _mark_status(cls, full_path: str, status_val: str) -> bool:
         try:
             key = str(Path(full_path).resolve()).lower()
         except Exception:
             key = os.path.normpath(full_path).lower()
+        db = None
+        updated = False
+        try:
+            db = SessionLocal()
+            updated = VaultEntryRepository.mark_status(db, full_path, status_val)
+        except Exception:
+            if db is not None:
+                db.rollback()
+        finally:
+            if db is not None:
+                db.close()
+
         idx = cls.load_index()
         entry = idx.get(key)
         if not entry:
@@ -211,11 +267,42 @@ class FolderVault:
                 if os.path.normpath(v.get("full_path", k)).lower() == norm_target:
                     entry = v
                     break
-        if entry and entry.get("status") != "deleted":
-            entry["status"] = "deleted"
-            cls.save_index(idx, force=True)
-            return True
-        return False
+        if entry and entry.get("status") != status_val:
+            entry["status"] = status_val
+            updated = True
+        return updated
+
+    @classmethod
+    def delete_entry(cls, entry_key: Optional[str], name: str, directory: str) -> Optional[str]:
+        """Remove a vault entry from PostgreSQL and in-memory cache; returns vault_path or None."""
+        db = None
+        v_path: Optional[str] = None
+        try:
+            db = SessionLocal()
+            v_path = VaultEntryRepository.delete_entry(db, entry_key, name, directory)
+        except Exception:
+            if db is not None:
+                db.rollback()
+        finally:
+            if db is not None:
+                db.close()
+
+        with cls._lock:
+            if cls._index_cache is not None:
+                target_full = os.path.normpath(os.path.join(directory, name)).lower()
+                matched_key = None
+                for k, entry in cls._index_cache.items():
+                    if (entry_key and k.lower() == entry_key.lower()) or os.path.normpath(k).lower() == target_full or (
+                        (entry.get("name") or "").lower() == name.strip().lower()
+                        and os.path.normpath(entry.get("directory", "")).lower() == os.path.normpath(directory).lower()
+                    ):
+                        matched_key = k
+                        break
+                if matched_key:
+                    removed = cls._index_cache.pop(matched_key)
+                    if v_path is None:
+                        v_path = removed.get("vault_path", "")
+        return v_path
 
     @classmethod
     def find_in_vault(cls, filename: str, directory: Optional[str] = None) -> List[Dict[str, Any]]:

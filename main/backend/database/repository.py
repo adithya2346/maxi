@@ -11,7 +11,8 @@ from sqlalchemy import select, func, desc, asc, or_
 
 from backend.database.models import (
     User, RecoveryJob, FileRecord, FragmentRecord,
-    AIAnalysisRecord, RecoveryResultRecord, AuditLog
+    AIAnalysisRecord, RecoveryResultRecord, AuditLog,
+    VaultEntryRecord, PendingDeletionRecord, SystemLogRecord, EvidenceRecord,
 )
 
 
@@ -593,3 +594,280 @@ class AuditLogRepository:
         return db.query(AuditLog).filter(
             AuditLog.job_id == job_id
         ).order_by(AuditLog.created_at.asc()).all()
+
+
+# ---------------------------------------------------------------------------
+# Desktop System & Shadow Vault Repositories
+# ---------------------------------------------------------------------------
+
+class VaultEntryRepository:
+    @staticmethod
+    def _to_dict(rec: VaultEntryRecord) -> Dict[str, Any]:
+        return {
+            "name": rec.name,
+            "directory": rec.directory,
+            "full_path": rec.full_path,
+            "size": int(rec.size or 0),
+            "sha256": rec.sha256,
+            "extension": rec.extension,
+            "last_modified": float(rec.last_modified or 0.0),
+            "last_modified_str": rec.last_modified_str,
+            "vault_path": rec.vault_path,
+            "status": rec.status,
+        }
+
+    @staticmethod
+    def upsert(db: Session, entry_dict: Dict[str, Any], key: Optional[str] = None, overwrite_existing: bool = True) -> VaultEntryRecord:
+        import os
+        full_path = os.path.normpath(entry_dict.get("full_path") or os.path.join(entry_dict.get("directory", ""), entry_dict.get("name", "")))
+        norm_key = (key or full_path).strip().lower()
+        existing = db.query(VaultEntryRecord).filter(VaultEntryRecord.full_path_key == norm_key).first()
+        if existing:
+            if not overwrite_existing:
+                return existing
+            existing.name = entry_dict.get("name", existing.name)
+            existing.directory = os.path.normpath(entry_dict.get("directory", existing.directory))
+            existing.full_path = full_path
+            existing.size = int(entry_dict.get("size", existing.size) or 0)
+            existing.sha256 = entry_dict.get("sha256", existing.sha256) or ""
+            existing.extension = (entry_dict.get("extension", existing.extension) or "").lower().lstrip(".")
+            existing.last_modified = float(entry_dict.get("last_modified", existing.last_modified) or 0.0)
+            existing.last_modified_str = entry_dict.get("last_modified_str", existing.last_modified_str) or "N/A"
+            existing.vault_path = entry_dict.get("vault_path", existing.vault_path) or ""
+            existing.status = entry_dict.get("status", existing.status) or "protected"
+            db.commit()
+            db.refresh(existing)
+            return existing
+
+        rec = VaultEntryRecord(
+            full_path_key=norm_key,
+            name=entry_dict.get("name", ""),
+            directory=os.path.normpath(entry_dict.get("directory", "")),
+            full_path=full_path,
+            size=int(entry_dict.get("size", 0) or 0),
+            sha256=entry_dict.get("sha256", "") or "",
+            extension=(entry_dict.get("extension", "") or "").lower().lstrip("."),
+            last_modified=float(entry_dict.get("last_modified", 0.0) or 0.0),
+            last_modified_str=entry_dict.get("last_modified_str", "N/A") or "N/A",
+            vault_path=entry_dict.get("vault_path", "") or "",
+            status=entry_dict.get("status", "protected") or "protected",
+        )
+        db.add(rec)
+        db.commit()
+        db.refresh(rec)
+        return rec
+
+    @staticmethod
+    def list_all_as_index(db: Session) -> Dict[str, Dict[str, Any]]:
+        rows = db.query(VaultEntryRecord).order_by(VaultEntryRecord.last_modified.desc()).all()
+        return {r.full_path_key: VaultEntryRepository._to_dict(r) for r in rows}
+
+    @staticmethod
+    def mark_status(db: Session, full_path: str, status_val: str) -> bool:
+        import os
+        norm_key = os.path.normpath(full_path).lower()
+        rec = db.query(VaultEntryRecord).filter(VaultEntryRecord.full_path_key == norm_key).first()
+        if not rec:
+            # Fallback case-insensitive match on full_path
+            rec = db.query(VaultEntryRecord).filter(func.lower(VaultEntryRecord.full_path) == norm_key).first()
+        if rec and rec.status != status_val:
+            rec.status = status_val
+            db.commit()
+            return True
+        return False
+
+    @staticmethod
+    def delete_entry(db: Session, entry_key: Optional[str], name: str, directory: str) -> Optional[str]:
+        import os
+        target_key = os.path.normpath(os.path.join(directory, name)).lower()
+        rec = None
+        if entry_key:
+            rec = db.query(VaultEntryRecord).filter(VaultEntryRecord.full_path_key == entry_key.lower()).first()
+        if not rec:
+            rec = db.query(VaultEntryRecord).filter(VaultEntryRecord.full_path_key == target_key).first()
+        if not rec:
+            rec = db.query(VaultEntryRecord).filter(
+                func.lower(VaultEntryRecord.name) == name.strip().lower(),
+                func.lower(VaultEntryRecord.directory) == os.path.normpath(directory).lower(),
+            ).first()
+        if not rec:
+            return None
+        v_path = rec.vault_path
+        db.delete(rec)
+        db.commit()
+        return v_path or ""
+
+
+class PendingDeletionRepository:
+    @staticmethod
+    def _to_dict(rec: PendingDeletionRecord) -> Dict[str, Any]:
+        return {
+            "id": rec.entry_id,
+            "name": rec.name,
+            "directory": rec.directory,
+            "full_path": rec.full_path,
+            "size": int(rec.size or 0),
+            "detectedAt": rec.detected_at,
+        }
+
+    @staticmethod
+    def upsert_pending(db: Session, item: Dict[str, Any], overwrite_existing: bool = True) -> PendingDeletionRecord:
+        import os
+        full_path = os.path.normpath(item.get("full_path") or os.path.join(item.get("directory", ""), item.get("name", "")))
+        norm_key = full_path.lower()
+        existing = db.query(PendingDeletionRecord).filter(PendingDeletionRecord.full_path_key == norm_key).first()
+        if existing:
+            if not overwrite_existing:
+                return existing
+            existing.entry_id = item.get("id", existing.entry_id)
+            existing.name = item.get("name", existing.name)
+            existing.directory = os.path.normpath(item.get("directory", existing.directory))
+            existing.full_path = full_path
+            existing.size = int(item.get("size", existing.size) or 0)
+            existing.detected_at = item.get("detectedAt", existing.detected_at)
+            existing.status = "pending"
+            db.commit()
+            db.refresh(existing)
+            return existing
+
+        rec = PendingDeletionRecord(
+            entry_id=item.get("id") or f"{full_path}::0",
+            full_path_key=norm_key,
+            name=item.get("name", ""),
+            directory=os.path.normpath(item.get("directory", "")),
+            full_path=full_path,
+            size=int(item.get("size", 0) or 0),
+            detected_at=item.get("detectedAt", ""),
+            status="pending",
+        )
+        db.add(rec)
+        db.commit()
+        db.refresh(rec)
+        return rec
+
+    @staticmethod
+    def list_pending(db: Session, limit: int = 50) -> List[Dict[str, Any]]:
+        rows = (
+            db.query(PendingDeletionRecord)
+            .filter(PendingDeletionRecord.status == "pending")
+            .order_by(PendingDeletionRecord.updated_at.desc())
+            .limit(limit)
+            .all()
+        )
+        return [PendingDeletionRepository._to_dict(r) for r in rows]
+
+    @staticmethod
+    def mark_restored(db: Session, name: str, directory: str) -> int:
+        import os
+        req_dir = os.path.normpath(directory).lower()
+        req_name = name.strip().lower()
+        rows = (
+            db.query(PendingDeletionRecord)
+            .filter(
+                PendingDeletionRecord.status == "pending",
+                func.lower(PendingDeletionRecord.name) == req_name,
+                func.lower(PendingDeletionRecord.directory) == req_dir,
+            )
+            .all()
+        )
+        for r in rows:
+            r.status = "restored"
+        if rows:
+            db.commit()
+        return len(rows)
+
+    @staticmethod
+    def dismiss_by_id(db: Session, entry_id: str) -> bool:
+        rec = db.query(PendingDeletionRecord).filter(PendingDeletionRecord.entry_id == entry_id).first()
+        if rec:
+            rec.status = "dismissed"
+            db.commit()
+            return True
+        return False
+
+
+class SystemLogRepository:
+    @staticmethod
+    def add_log(db: Session, clock: str, level: str, message: str) -> SystemLogRecord:
+        rec = SystemLogRecord(clock=clock, level=level.upper(), message=message)
+        db.add(rec)
+        db.commit()
+        db.refresh(rec)
+        return rec
+
+    @staticmethod
+    def list_recent(db: Session, limit: int = 80) -> List[Dict[str, Any]]:
+        rows = db.query(SystemLogRecord).order_by(SystemLogRecord.id.desc()).limit(limit).all()
+        rows.reverse()
+        return [
+            {
+                "id": int(r.id),
+                "clock": r.clock,
+                "level": r.level,
+                "message": r.message,
+            }
+            for r in rows
+        ]
+
+
+class EvidenceRecordRepository:
+    @staticmethod
+    def upsert_record(
+        db: Session,
+        entry_key: str,
+        name: str,
+        directory: str,
+        size: int,
+        sha256: str,
+        acquired_at: str,
+        source: str = "vault",
+        verified: bool = True,
+        overwrite_existing: bool = False,
+    ) -> EvidenceRecord:
+        norm_key = entry_key.strip().lower()
+        existing = db.query(EvidenceRecord).filter(EvidenceRecord.entry_key == norm_key).first()
+        if existing:
+            if overwrite_existing:
+                existing.size = int(size or 0)
+                existing.sha256 = sha256
+                existing.acquired_at = acquired_at
+                existing.source = source
+                existing.verified = verified
+                db.commit()
+                db.refresh(existing)
+            return existing
+
+        rec = EvidenceRecord(
+            entry_key=norm_key,
+            name=name,
+            directory=directory,
+            size=int(size or 0),
+            sha256=sha256,
+            acquired_at=acquired_at,
+            source=source,
+            verified=verified,
+        )
+        db.add(rec)
+        db.commit()
+        db.refresh(rec)
+        return rec
+
+    @staticmethod
+    def list_recent(db: Session, limit: int = 100) -> List[Dict[str, Any]]:
+        rows = db.query(EvidenceRecord).order_by(EvidenceRecord.created_at.desc()).limit(limit).all()
+        return [
+            {
+                "id": str(r.id),
+                "name": r.name,
+                "bytes": int(r.size or 0),
+                "acquiredAt": r.acquired_at,
+                "hash": r.sha256,
+                "source": r.source,
+                "verified": bool(r.verified),
+            }
+            for r in rows
+        ]
+
+    @staticmethod
+    def count_recovered(db: Session) -> int:
+        return db.query(EvidenceRecord).filter(EvidenceRecord.source == "restore").count()
