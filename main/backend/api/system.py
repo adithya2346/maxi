@@ -750,13 +750,15 @@ def restore_from_vault(req: RestoreRequest):
         raise HTTPException(status_code=404, detail=msg)
 
     # Persist 'restored' status in FolderVault index so it stays labeled RESTORED across refreshes
-    target_full = os.path.normpath(os.path.join(req.directory, req.name))
+    target_full = os.path.normpath(os.path.join(req.directory, req.name)).lower()
+    req_dir_norm = os.path.normpath(req.directory).lower()
+    req_name_low = req.name.strip().lower()
     idx = FolderVault.load_index()
     updated = False
     for k, entry in idx.items():
-        if os.path.normpath(k) == target_full or (
-            entry.get("name") == req.name
-            and os.path.normpath(entry.get("directory", "")) == os.path.normpath(req.directory)
+        if os.path.normpath(k).lower() == target_full or (
+            (entry.get("name") or "").strip().lower() == req_name_low
+            and os.path.normpath(entry.get("directory", "")).lower() == req_dir_norm
         ):
             entry["status"] = "restored"
             updated = True
@@ -767,8 +769,8 @@ def restore_from_vault(req: RestoreRequest):
         _PENDING_DELETIONS[:] = [
             d for d in _PENDING_DELETIONS
             if not (
-                d.get("name") == req.name
-                and os.path.normpath(d.get("directory", "")) == os.path.normpath(req.directory)
+                (d.get("name") or "").strip().lower() == req_name_low
+                and os.path.normpath(d.get("directory", "")).lower() == req_dir_norm
             )
         ]
         _save_pending_deletions_unlocked()

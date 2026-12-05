@@ -1,19 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { AlertTriangle, Clock, RotateCcw, Search, ShieldCheck, X } from "lucide-react";
 
 import { Panel } from "@/components/hud/Panel";
 import { formatBytes } from "@/lib/aegis-engine";
 import { useAegis, type PendingDeletion } from "@/lib/aegis-store";
-
-type VaultDeletedItem = {
-  id: string;
-  name: string;
-  directory: string;
-  bytes: number;
-  sealedAt: string;
-  status: string;
-};
 
 export const Route = createFileRoute("/recover")({
   head: () => ({ meta: [{ title: "Recover — AEGIS" }] }),
@@ -22,85 +13,19 @@ export const Route = createFileRoute("/recover")({
 
 function RecoverPanel() {
   const { pendingDeletions, dismissDeletion } = useAegis();
-  const [vaultDeleted, setVaultDeleted] = useState<VaultDeletedItem[]>([]);
   const [query, setQuery] = useState("");
 
-  const loadVaultDeleted = useCallback(async () => {
-    try {
-      const res = await fetch("/api/system/vault");
-      if (res.ok) {
-        const data = await res.json();
-        const items = (data.items ?? []) as VaultDeletedItem[];
-        setVaultDeleted(items.filter((i) => i.status === "deleted"));
-      }
-    } catch {
-      // ignore in offline test
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadVaultDeleted();
-    const onRefresh = () => {
-      void loadVaultDeleted();
-    };
-    window.addEventListener("aegis:refresh", onRefresh);
-    return () => window.removeEventListener("aegis:refresh", onRefresh);
-  }, [loadVaultDeleted]);
-
-  const mergedItems = useMemo(() => {
-    const seen = new Set<string>();
-    const list: Array<{
-      id: string;
-      name: string;
-      directory: string;
-      size: number;
-      timeLabel: string;
-      source: "Live Sentinel" | "Vault / Recycle Bin";
-      canDismiss: boolean;
-      rawPending?: PendingDeletion;
-    }> = [];
-
-    for (const p of pendingDeletions) {
-      const key = `${p.directory}\\${p.name}`.toLowerCase();
-      if (seen.has(key)) continue;
-      seen.add(key);
-      list.push({
-        id: p.id,
-        name: p.name,
-        directory: p.directory,
-        size: p.size,
-        timeLabel: p.detectedAt || "Queued",
-        source: "Live Sentinel",
-        canDismiss: true,
-        rawPending: p,
-      });
-    }
-
-    for (const v of vaultDeleted) {
-      const key = `${v.directory}\\${v.name}`.toLowerCase();
-      if (seen.has(key)) continue;
-      seen.add(key);
-      list.push({
-        id: v.id,
-        name: v.name,
-        directory: v.directory,
-        size: v.bytes,
-        timeLabel: v.sealedAt || "Saved",
-        source: "Vault / Recycle Bin",
-        canDismiss: false,
-      });
-    }
-
+  const queueItems = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return list;
-    return list.filter(
+    if (!q) return pendingDeletions;
+    return pendingDeletions.filter(
       (item) =>
         item.name.toLowerCase().includes(q) ||
         item.directory.toLowerCase().includes(q),
     );
-  }, [pendingDeletions, vaultDeleted, query]);
+  }, [pendingDeletions, query]);
 
-  const recoverSingle = (item: (typeof mergedItems)[number]) => {
+  const recoverSingle = (item: PendingDeletion) => {
     window.dispatchEvent(
       new CustomEvent("aegis:recover", {
         detail: {
@@ -108,23 +33,23 @@ function RecoverPanel() {
           name: item.name,
           directory: item.directory,
           size: item.size,
-          detectedAt: item.timeLabel,
+          detectedAt: item.detectedAt,
         },
       }),
     );
   };
 
   const recoverAll = () => {
-    if (mergedItems.length === 0) return;
+    if (queueItems.length === 0) return;
     window.dispatchEvent(
       new CustomEvent("aegis:recover-batch", {
-        detail: mergedItems.map((item) => ({
+        detail: queueItems.map((item) => ({
           id: item.id,
           name: item.name,
           directory: item.directory,
-          full_path: `${item.directory}\\${item.name}`,
+          full_path: item.full_path || `${item.directory}\\${item.name}`,
           size: item.size,
-          detectedAt: item.timeLabel,
+          detectedAt: item.detectedAt,
         })),
       }),
     );
@@ -136,16 +61,16 @@ function RecoverPanel() {
       right={
         <div className="flex items-center gap-2">
           <span className="text-[9.5px] uppercase tracking-[0.14em] text-muted-foreground">
-            {mergedItems.length} recoverable
+            {queueItems.length} recoverable
           </span>
-          {mergedItems.length > 1 ? (
+          {queueItems.length > 1 ? (
             <button
               type="button"
               onClick={recoverAll}
               className="flex items-center gap-1 border border-signal bg-signal/20 px-2.5 py-0.5 text-[9px] font-bold uppercase tracking-[0.14em] text-signal-cool hover:bg-signal/30"
             >
               <RotateCcw className="h-3 w-3" />
-              <span>Recover All ({mergedItems.length})</span>
+              <span>Recover All ({queueItems.length})</span>
             </button>
           ) : null}
         </div>
@@ -165,12 +90,12 @@ function RecoverPanel() {
         </div>
         <span className="flex items-center gap-1.5 text-[9.5px] text-muted-foreground">
           <Clock className="h-3 w-3 text-primary" />
-          <span>Deleted files stay queued here so you can recover them anytime</span>
+          <span>Deleted files stay queued here until restored or dismissed</span>
         </span>
       </div>
 
       <div className="min-h-0 flex-1 overflow-auto p-3">
-        {mergedItems.length === 0 ? (
+        {queueItems.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 py-12 text-center">
             <ShieldCheck className="h-8 w-8 text-signal-cool opacity-75" />
             <p className="text-[12px] font-semibold text-foreground">No pending deleted files</p>
@@ -180,7 +105,7 @@ function RecoverPanel() {
           </div>
         ) : (
           <div className="divide-y divide-hud-line/40 border border-hud-line/60 bg-void/40">
-            {mergedItems.map((item) => (
+            {queueItems.map((item) => (
               <div
                 key={item.id}
                 className="flex items-center justify-between gap-3 px-3 py-2.5 text-[11px] transition-colors hover:bg-panel/40"
@@ -190,14 +115,11 @@ function RecoverPanel() {
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="truncate font-semibold text-primary">{item.name}</span>
-                      <span className="border border-hud-line/70 bg-panel/60 px-1.5 py-0.5 text-[8.5px] uppercase tracking-[0.12em] text-muted-foreground">
-                        {item.source}
-                      </span>
                       <span className="text-[9.5px] text-muted-foreground tabular">
                         {formatBytes(item.size)}
                       </span>
                       <span className="text-[9px] text-muted-foreground tabular">
-                        · {item.timeLabel}
+                        · {item.detectedAt || "Queued"}
                       </span>
                     </div>
                     <p className="truncate text-[10px] text-muted-foreground">{item.directory}</p>
@@ -213,16 +135,14 @@ function RecoverPanel() {
                     <RotateCcw className="h-3 w-3" />
                     <span>Recover</span>
                   </button>
-                  {item.canDismiss ? (
-                    <button
-                      type="button"
-                      onClick={() => void dismissDeletion(item.id)}
-                      title="Remove from queue"
-                      className="border border-hud-line px-1.5 py-1 text-muted-foreground hover:text-foreground"
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
-                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() => void dismissDeletion(item.id)}
+                    title="Remove from queue"
+                    className="border border-hud-line px-1.5 py-1 text-muted-foreground hover:text-foreground"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
                 </div>
               </div>
             ))}
