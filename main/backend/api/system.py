@@ -165,6 +165,8 @@ def start_default_sentinel(directory: Optional[str] = None) -> bool:
         on_recovery=_on_sentinel_recovery,
         on_log=_on_sentinel_log,
         poll_interval=1.0,
+        recursive=True,
+        max_files=5000,
     )
     _SENTINEL.start()
     _SCANNING = True
@@ -178,9 +180,11 @@ def ensure_drive_sentinel(drive_root: str) -> bool:
     if not drv.endswith("\\"):
         drv += "\\"
     key = drv.upper()
-    # Skip watching C:\ root recursively to avoid Windows/AppData churn; user folders handle C:\
+    # Skip watching C:\ root recursively to avoid Windows/AppData churn; arm user folders for C:\
     sys_drive = (Path.home().drive or "C:").rstrip("\\").upper() + "\\"
-    if key == sys_drive or not os.path.exists(drv):
+    if key == sys_drive:
+        return ensure_user_folder_sentinels()
+    if not os.path.exists(drv):
         return False
 
     existing = _DRIVE_SENTINELS.get(key)
@@ -202,6 +206,38 @@ def ensure_drive_sentinel(drive_root: str) -> bool:
     _DRIVE_SENTINELS[key] = sentinel
     push_system_log("INFO", f"Recursive Drive Sentinel armed on {drv}")
     return True
+
+
+def ensure_user_folder_sentinels() -> bool:
+    """Arm recursive real-time sentinels on Downloads, Documents, Pictures, Videos, Music."""
+    armed_any = False
+    home = Path.home()
+    for folder_name in ("Downloads", "Documents", "Pictures", "Videos", "Music"):
+        folder = home / folder_name
+        if not folder.exists() or not folder.is_dir():
+            continue
+        key = os.path.normpath(str(folder)).upper()
+        existing = _DRIVE_SENTINELS.get(key)
+        if existing and existing.is_active():
+            armed_any = True
+            continue
+        sentinel = AutoRecoverySentinel(
+            directory=str(folder),
+            target_filename="*",
+            auto_recover=False,
+            on_deletion=_on_sentinel_deletion,
+            on_recovery=_on_sentinel_recovery,
+            on_log=_on_sentinel_log,
+            poll_interval=1.5,
+            recursive=True,
+            max_files=5000,
+        )
+        sentinel.start()
+        _DRIVE_SENTINELS[key] = sentinel
+        armed_any = True
+    if armed_any:
+        push_system_log("INFO", "Recursive Sentinels armed on Downloads, Documents, Pictures, Videos & Music")
+    return armed_any
 
 
 def stop_default_sentinel():
@@ -354,6 +390,7 @@ def _ensure_initial_scan():
             except Exception as e:
                 push_system_log("WARN", f"Initial Desktop scan note: {e}")
         start_default_sentinel(str(desktop) if desktop.exists() else None)
+        ensure_user_folder_sentinels()
         for drv_info in drives:
             drv_dev = drv_info.get("device", "")
             if drv_dev:
@@ -600,6 +637,7 @@ def toggle_sentinel(req: SentinelToggleRequest):
         stop_default_sentinel()
         return {"active": False, "directory": _SENTINEL_DIR}
     ok = start_default_sentinel(_SENTINEL_DIR)
+    ensure_user_folder_sentinels()
     for drv_info in get_real_drives():
         drv_dev = drv_info.get("device", "")
         if drv_dev:
